@@ -149,11 +149,15 @@ Qirox is a SaaS "Systems Factory" platform that showcases industry-specific webs
 
 ## Run & Operate
 
+- **Fresh Replit import**: install the root Node dependencies with `npm ci`, then use the existing **Start application** workflow (`npm run dev`, port 5000, bound to `0.0.0.0`).
+- **Required Secrets**: add `MONGODB_URI`, `SESSION_SECRET`, and `SANDBOX_ENC_KEY` through Replit Secrets. When connecting an existing database, preserve its sandbox encryption key. Never put secret values in tracked configuration or documentation.
+- **MongoDB access**: use an intended development database and ensure its Atlas network access rules permit this workspace. A rendered landing page does not prove database connectivity: `/api/services` must stop returning `503 server_starting` before setup is considered healthy. Startup may create indexes and start background jobs.
+- **Frontend updates**: development serves the existing `dist/public` build when present. Run `npm run build` after client changes, then restart **Start application**. The full build also produces the production server bundle; keep generated server bundles out of Git.
+- **QMeet media service**: the existing **QMeet Native SFU** workflow runs `cd services/qmeet-sfu && go run -tags pion ./cmd/qmeet-sfu` on port 8008. It additionally requires `QMEET_SFU_CONTROL_SECRET` in Secrets and workspace-specific `QMEET_SFU_URL` / `QMEET_SFU_ALLOWED_ORIGINS`. Old imported workspace URLs must not be treated as this workspace's URLs. Run its tests with `cd services/qmeet-sfu && go test -tags pion ./...`.
 - **Run Dev Server**: `npm run dev`
 - **Build**: `npm run build` (client with Vite, server with esbuild)
-- **Typecheck**: `npm run typecheck`
-- **Codegen**: `npm run codegen`
-- **DB Push**: `npm run db:push` (for Drizzle, if used)
+- **Typecheck**: `npm run check` (the full project may exceed workspace memory; use focused checks when necessary).
+- **DB Push**: `npm run db:push` is a legacy Drizzle command; do not run it for this MongoDB-primary setup.
 - **Env Vars**:
   - `MONGODB_URI`: MongoDB Atlas connection string (required)
   - `SMTP2GO_API_KEY`, `SMTP2GO_SENDER`, `SMTP2GO_SENDER_NAME`, `EMAIL_LOGO_URL`, `EMAIL_SITE_URL`: For email notifications
