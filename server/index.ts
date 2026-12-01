@@ -33,6 +33,17 @@ import { initInfrastructure } from "./infrastructure";
 // Vercel runs this application as a request-driven function. Keep the
 // existing persistent-server behavior unchanged everywhere else.
 const isVercelRuntime = process.env.VERCEL === "1" || Boolean(process.env.VERCEL_ENV);
+const isVercelPreview = process.env.VERCEL_ENV === "preview";
+const previewDatabaseUri = process.env.QIROX_PREVIEW_MONGODB_URI?.replace(/\s+/g, "");
+const productionDatabaseUri = process.env.MONGODB_URI?.replace(/\s+/g, "");
+const hasSafeVercelPreviewDatabase = !isVercelPreview
+  || Boolean(previewDatabaseUri && previewDatabaseUri !== productionDatabaseUri);
+
+// Vercel may apply one MONGODB_URI record to both Preview and Production.
+// Preview must never fall back to that shared value.
+if (isVercelPreview && hasSafeVercelPreviewDatabase && previewDatabaseUri) {
+  process.env.MONGODB_URI = previewDatabaseUri;
+}
 
 // ── Beta Readiness: structured error capture ─────────────────────────────────
 // Routes every unhandled error through the existing ConsoleLogger (registered
@@ -400,6 +411,7 @@ app.use((req, res, next) => {
 let reconnecting = false;
 app.use(async (req, res, next) => {
   if (mongoose.connection.readyState === 1) return next();
+  if (!hasSafeVercelPreviewDatabase) return next();
 
   if (req.method === "GET" && req.path.startsWith("/api/")) {
     if (!reconnecting) {
@@ -1288,6 +1300,9 @@ applicationInitialization = (async () => {
   }
 
   // 2. Connect to DB (health check already works via /api/health above)
+  if (!hasSafeVercelPreviewDatabase) {
+    throw new Error("Vercel Preview requires a distinct QIROX_PREVIEW_MONGODB_URI; production database access is blocked.");
+  }
   try {
     await connectToDatabase({ applySavedDatabaseUris: !isVercelRuntime });
   } catch (err: any) {
@@ -1523,4 +1538,5 @@ applicationInitialization = (async () => {
   }, 8000);
 })();
 
+export { app, httpServer };
 export default app;
