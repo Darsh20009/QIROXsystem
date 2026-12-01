@@ -101,6 +101,16 @@ async function buildAll() {
   await copyFile(path.join(stagingDir, "index.cjs"), path.join(distDir, "index.cjs"));
   await rm(stagingDir, { recursive: true, force: true });
 
+  // Express on Vercel serves static files from the root public/ directory
+  // through its CDN. Keep the existing dist/public output for other hosts,
+  // and add the same built assets to public/ only in Vercel build containers.
+  if (process.env.VERCEL === "1") {
+    await cp(livePublicDir, path.resolve(process.cwd(), "public"), {
+      recursive: true,
+      force: true,
+    });
+  }
+
   console.log("✅ Build complete — dist/index.cjs is fully self-contained.");
 }
 
