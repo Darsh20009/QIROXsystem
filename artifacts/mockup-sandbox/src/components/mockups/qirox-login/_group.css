@@ -1,0 +1,35 @@
+:root {
+  --qirox-ink: #101c2e;
+  --qirox-navy: #0d1b32;
+  --qirox-blue: #176bd2;
+  --qirox-blue-soft: #e9f2ff;
+  --qirox-off-white: #f7f9fc;
+  --qirox-line: #dfe5ec;
+  --qirox-muted: #687789;
+  --qirox-green: #245f4b;
+  --qirox-radius: 1rem;
+}
+
+.qirox-login-preview {
+  min-height: 100%;
+  color: var(--qirox-ink);
+  background: var(--qirox-off-white);
+  font-family: "IBM Plex Sans Arabic", Cairo, Inter, system-ui, sans-serif;
+}
+
+.qirox-login-preview *,
+.qirox-login-preview *::before,
+.qirox-login-preview *::after {
+  box-sizing: border-box;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .qirox-login-preview *,
+  .qirox-login-preview *::before,
+  .qirox-login-preview *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
+}

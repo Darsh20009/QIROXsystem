@@ -46,3 +46,4 @@ dist/index.cjs
 dist/index.cjs.map
 attached_assets/
 .model-cache/
+artifacts/mockup-sandbox/dist/
