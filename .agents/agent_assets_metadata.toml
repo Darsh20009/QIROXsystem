@@ -6,27 +6,46 @@ id = "Q0-XRgw_eLcpTngyhHDuk"
 uri = "file://ROADMAP.md"
 type = "text"
 title = "خطة تطوير Qirox Systems — نحو الريادة"
+logical_id = "1d9ed1d8-f22a-4112-b9aa-baea22710de2"
 
 [[outputs]]
 id = "m0kjdsmWgNksU6TrGENzM"
 uri = "file://public/qirox-logo-nobg.png"
 type = "image"
 title = "Full Logo (no bg)"
+logical_id = "d42a2ab6-ab7c-4095-a909-b3e10e743c3e"
 
 [[outputs]]
 id = "B5o3DVkj3d1YEaGX6c83R"
 uri = "file://public/qirox-icon-nobg.png"
 type = "image"
 title = "Icon (no bg)"
+logical_id = "5a6d6ef2-1701-4d6e-8e4d-614fca7f0176"
 
 [[outputs]]
 id = "N5iRALisQ8tiV7tmOPIXH"
 uri = "file://distribution-csr.txt"
 type = "text"
 title = "QIROX_Distribution.csr — ارفعه على Apple Developer"
+logical_id = "a884e2c8-877e-4962-9c81-92b9239df294"
 
 [[outputs]]
 id = "Lq_mhiaG4JIxjcqMXH4vX"
 uri = "file://QIROX_Certificate.tar.gz"
 type = "unspecified"
 title = "QIROX_Distribution.p12 — استخرجه وارفعه في كود ماجيك"
+logical_id = "5a4b8803-52bf-4cec-acb7-aea8a65388fa"
+
+[[outputs]]
+id = "-xFRmpTBl3ycAYUoAxo4J"
+uri = "file://.agents/outputs/legacy-project-import.csv"
+type = "table"
+title = "جدول استيراد المشاريع القديمة"
+description = "CSV من 26 مشروعاً مستخرجاً من المرفق، مع تمييز المبالغ الفارغة والحقول التي لم ترد في المصدر."
+logical_id = "64024787-36d3-465e-8f9b-9ce2e4137aa6"
+content_hash = "sha256:c9a29ab0072bc45dec9a5cbab2279b4dd312de826b3da4cc667a04b46b08c535"
+size = 7491
+mtime_ms = 1796152503673
+storage_uri = "gcs://replit-rams-assets-pike/rams/assets/repl:eb904371-4665-4714-a996-e9c32d96bf7e/64024787-36d3-465e-8f9b-9ce2e4137aa6/b931c301-a087-4797-b9d1-18a05b99582b"
+storage_version_token = "1796152527084714"
+content_type = "text/csv"
