@@ -165,7 +165,7 @@ function normalizeQiroxReply(reply: string, query: string, fallback: string, lan
 // ── Main local chat function ──────────────────────────────────────────────────
 export async function localChat(
   messages: { role: string; content: string }[],
-  opts: { keyId?: string; source?: string; topK?: number; liveContext?: string } = {},
+  opts: { keyId?: string; source?: string; topK?: number; liveContext?: string; useRag?: boolean } = {},
 ): Promise<{ reply: string; tokens: number; ragDocs: number; local: true }> {
   const start = Date.now();
   const k = opts.topK || 5;
@@ -184,7 +184,7 @@ export async function localChat(
   const liveCtx  = opts.liveContext || "";
 
   // ── Retrieve relevant docs ────────────────────────────────────────────
-  const docs     = await hybridRetrieve(query, k);
+  const docs     = opts.useRag === false ? [] : await hybridRetrieve(query, k);
   const ragContext = docs.length
     ? docs.map((d, i) => `## ${i + 1}. ${d.title}\n${d.content}`).join("\n\n")
     : "";

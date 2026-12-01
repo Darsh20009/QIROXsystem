@@ -32,3 +32,9 @@ For QIROX feature work, the user wants every new feature represented in GitHub h
 **Why:** the user asked.
 
 **How to apply:** Keep GitHub history as part of future QIROX feature delivery.
+
+Each application created in QIROX Build must use its own GitHub repository. Continue updating that application in the same repository; do not combine separate applications into a shared repository.
+
+**Why:** the user chose a separate repository for every project.
+
+**How to apply:** Create or connect a repository only through an explicit project action, preserve existing repository links, and keep every new application isolated in its own repository.

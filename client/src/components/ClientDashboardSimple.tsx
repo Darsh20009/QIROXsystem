@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import ProjectSubscriptionCard from "@/components/ProjectSubscriptionCard";
 import SARIcon from "@/components/SARIcon";
+import DailyRoleBriefCard from "@/components/DailyRoleBriefCard";
 import {
   Clock, CheckCircle2, AlertCircle, Activity, Plus,
   MessageSquare, Upload, FileText, ChevronRight,
@@ -843,6 +844,8 @@ export default function ClientDashboardSimple({ user }: Props) {
       </div>
 
       <div className="max-w-2xl mx-auto px-4 pb-20">
+
+        <DailyRoleBriefCard />
 
         {/* ── Journey Guide Card ── */}
         <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} className="mt-5">

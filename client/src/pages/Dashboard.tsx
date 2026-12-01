@@ -32,6 +32,7 @@ import { ClientHeroVisual } from "@/components/ClientHeroVisual";
 import { NotificationsWidget, WhatsNewWidget } from "@/components/DashboardWidgets";
 import ProjectGitHubCard from "@/components/ProjectGitHubCard";
 import ProjectSubscriptionCard from "@/components/ProjectSubscriptionCard";
+import DailyRoleBriefCard from "@/components/DailyRoleBriefCard";
 
 const statusMap: Record<string, { label: string; color: string; bg: string; icon: any }> = {
   pending: { label: "قيد المراجعة", color: "text-black dark:text-white", bg: "bg-black/[0.04] dark:bg-white/[0.06] border-black/10 dark:border-white/10", icon: Clock },
@@ -380,6 +381,8 @@ function AdminDashboard({ user }: { user: any }) {
       </div>
 
       <div className="max-w-[1300px] mx-auto px-4 md:px-6 py-6 space-y-6">
+
+        <DailyRoleBriefCard />
 
         <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
           {statItems.map((s, i) => (
@@ -1015,6 +1018,7 @@ function EmployeeDashboard({ user }: { user: any }) {
       </div>
 
       <div className="max-w-[1300px] mx-auto px-4 md:px-6 py-6 space-y-6">
+        <DailyRoleBriefCard />
         <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className="grid grid-cols-2 lg:grid-cols-4 gap-3">
           {stats.map((s, i) => (
             <motion.div key={s.label} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.06 }}>

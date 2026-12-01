@@ -229,7 +229,13 @@ export interface ChatMessage { role: "user" | "assistant" | "system"; content: s
 
 export async function qiroxChat(
   messages: ChatMessage[],
-  opts: { keyId?: string; source?: string; useRag?: boolean } = {},
+  opts: {
+    keyId?: string;
+    source?: string;
+    useRag?: boolean;
+    /** When provided, use only this caller-scoped context instead of global live data. */
+    liveContext?: string | null;
+  } = {},
 ): Promise<{ reply: string; tokens: number; ragDocs: number }> {
   const start = Date.now();
   let settings: any = {};
@@ -261,7 +267,9 @@ export async function qiroxChat(
 
   // Live context: real-time data from MongoDB
   const lastQuery = [...messages].reverse().find(m => m.role === "user")?.content || "";
-  const liveContext = await fetchLiveContext(lastQuery).catch(() => "");
+  const liveContext = opts.liveContext !== undefined
+    ? String(opts.liveContext || "")
+    : await fetchLiveContext(lastQuery).catch(() => "");
 
   const systemMsg: ChatMessage = {
     role: "system",
@@ -283,6 +291,7 @@ export async function qiroxChat(
         source: opts.source,
         topK,
         liveContext,
+        useRag: ragEnabled,
       });
       // Track savings
       try {

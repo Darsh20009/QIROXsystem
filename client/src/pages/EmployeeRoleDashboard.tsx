@@ -18,6 +18,7 @@ import {
   Receipt, BarChart2, UserCheck, Headphones, BookOpen,
   CloudUpload, TrendingDown, RefreshCw,
 } from "lucide-react";
+import DailyRoleBriefCard from "@/components/DailyRoleBriefCard";
 
 function fade(delay = 0) {
   return { initial: { opacity: 0, y: 14 }, animate: { opacity: 1, y: 0 }, transition: { duration: 0.35, delay } };
@@ -912,5 +913,12 @@ export default function EmployeeRoleDashboard() {
     manager:       <AdminManagerDashboard />,
   };
 
-  return roleMap[role] ?? <AdminManagerDashboard />;
+  return (
+    <>
+      <div className="px-5 pt-5">
+        <DailyRoleBriefCard />
+      </div>
+      {roleMap[role] ?? <AdminManagerDashboard />}
+    </>
+  );
 }

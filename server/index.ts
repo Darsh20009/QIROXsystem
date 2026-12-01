@@ -19,6 +19,7 @@ import { registerCrmRoutes } from "./domains/crm";
 import { registerCrmV2Routes } from "./domains/crm-v2";
 import { registerProposalV2Routes } from "./domains/proposal-v2";
 import { registerEmployeeOperationsV2Routes } from "./domains/employee-operations-v2/routes";
+import { registerDailyRoleBriefRoutes } from "./daily-role-brief";
 import { registerApiDocsRoutes } from "./docs";
 import { registerEmailMarketingRoutes, runDailyBulkCampaign, runWeeklyInterestedCollection } from "./email-marketing";
 import mongoose from "mongoose";
@@ -1331,6 +1332,7 @@ applicationInitialization = (async () => {
   // Subdomain middleware FIRST — handles [slug].qiroxstudio.online requests
   registerSubdomainMiddleware(app);
   await registerRoutes(httpServer, app);
+  registerDailyRoleBriefRoutes(app);
   if (!isVercelRuntime) {
     // Durable outbound-notification retries. This starts after routes and the
     // database connection attempt, and is safe to run alongside existing mail/WA.

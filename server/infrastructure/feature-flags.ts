@@ -65,6 +65,9 @@ export const FeatureFlag = {
 
   // ── Authentication and navigation experience ──────────────────────────────
   LOGIN_NAV_V1:             "FEATURE_LOGIN_NAV_V1",
+
+  // ── Role-based daily AI brief ─────────────────────────────────────────────
+  DAILY_ROLE_BRIEF:         "FEATURE_DAILY_ROLE_BRIEF",
 } as const;
 
 export type FeatureFlagName = typeof FeatureFlag[keyof typeof FeatureFlag];
@@ -129,6 +132,9 @@ export class FeatureFlagEngine {
 
     // User-approved Workspace login and subtle route transitions; emergency kill switch.
     [FeatureFlag.LOGIN_NAV_V1,         true],
+
+    // Role-based daily brief — off until QA enables it.
+    [FeatureFlag.DAILY_ROLE_BRIEF,     false],
 
     // All V4 product flags off by default — activated via env or override
     [FeatureFlag.HOME_V4,              false],

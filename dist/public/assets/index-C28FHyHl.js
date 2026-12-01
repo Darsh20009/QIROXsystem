@@ -1,0 +1,1 @@
+import{aE as i}from"./index-By3N5p5W.js";import"./vendor-react-DXvDjYCw.js";import"./vendor-query-BbNzjaha.js";import"./vendor-ui-KrGKVgxr.js";const m=i("PushNotifications",{});export{m as PushNotifications};
