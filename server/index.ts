@@ -1408,8 +1408,21 @@ applicationInitialization = (async () => {
   const distPublicPath = path.join(workspaceRoot, "dist", "public");
   const hasPreBuiltDist = existsSync(path.join(distPublicPath, "index.html"));
   if (isVercelRuntime) {
-    // Vercel serves dist/public from its CDN; Express static middleware is not
-    // used for the Vercel deployment.
+    // Vercel serves files under public/ from its CDN. Include the SPA shell
+    // with this function so client-side routes can fall back without rewriting
+    // API or health endpoints to "/".
+    app.use((req, res, next) => {
+      if (
+        req.method !== "GET"
+        || req.path.startsWith("/api/")
+        || req.path.startsWith("/health/")
+        || path.extname(req.path)
+      ) return next();
+      const indexPath = path.resolve(process.cwd(), "public/index.html");
+      if (!existsSync(indexPath)) return next();
+      res.setHeader("Cache-Control", "no-cache, must-revalidate");
+      return res.sendFile(indexPath);
+    });
   } else if (process.env.NODE_ENV === "production") {
     serveStatic(app);
   } else if (hasPreBuiltDist) {
