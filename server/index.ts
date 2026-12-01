@@ -30,6 +30,10 @@ import path from "path";
 // ── Sprint 002: Infrastructure layer (additive — zero downtime) ───────────────
 import { initInfrastructure } from "./infrastructure";
 
+// Vercel runs this application as a request-driven function. Keep the
+// existing persistent-server behavior unchanged everywhere else.
+const isVercelRuntime = process.env.VERCEL === "1" || Boolean(process.env.VERCEL_ENV);
+
 // ── Beta Readiness: structured error capture ─────────────────────────────────
 // Routes every unhandled error through the existing ConsoleLogger (registered
 // in the DI container by initInfrastructure) when available, so production
@@ -56,16 +60,20 @@ function logErrorEvent(message: string, err: any, context?: Record<string, unkno
   console.error(`[${message}]`, err?.message || err, context ?? "");
 }
 
-process.on("unhandledRejection", (reason: any, promise) => {
-  logErrorEvent("UnhandledRejection", reason, { promise: String(promise) });
-});
-process.on("uncaughtException", (err: Error) => {
-  logErrorEvent("UncaughtException", err);
-});
+if (!isVercelRuntime) {
+  process.on("unhandledRejection", (reason: any, promise) => {
+    logErrorEvent("UnhandledRejection", reason, { promise: String(promise) });
+  });
+  process.on("uncaughtException", (err: Error) => {
+    logErrorEvent("UncaughtException", err);
+  });
+}
 
 // Ensure required directories exist on startup
-try { mkdirSync("uploads", { recursive: true }); } catch {}
-try { mkdirSync("sandbox-projects", { recursive: true }); } catch {}
+if (!isVercelRuntime) {
+  try { mkdirSync("uploads", { recursive: true }); } catch {}
+  try { mkdirSync("sandbox-projects", { recursive: true }); } catch {}
+}
 
 const app = express();
 app.set("trust proxy", 1);
@@ -1164,8 +1172,10 @@ function gracefulShutdown(signal: string) {
     process.exit(1);
   }, 10000);
 }
-process.on("SIGTERM", () => gracefulShutdown("SIGTERM"));
-process.on("SIGINT", () => gracefulShutdown("SIGINT"));
+if (!isVercelRuntime) {
+  process.on("SIGTERM", () => gracefulShutdown("SIGTERM"));
+  process.on("SIGINT", () => gracefulShutdown("SIGINT"));
+}
 
 // ── Early health check — responds BEFORE DB connects ────────────────────────
 // This prevents Render from killing the app while MongoDB is still connecting
@@ -1209,6 +1219,7 @@ app.get("/api/public/feature-flags", async (_req, res) => {
 // response. API callers get an explicit retryable response during this short
 // window rather than an HTML 404.
 let applicationReady = false;
+let applicationInitialization: Promise<void> | null = null;
 const earlyFrontendIndex = path.resolve(process.cwd(), "dist/public/index.html");
 const earlyFrontendStatic = express.static(path.resolve(process.cwd(), "dist/public"), {
   index: false,
@@ -1216,6 +1227,19 @@ const earlyFrontendStatic = express.static(path.resolve(process.cwd(), "dist/pub
 });
 app.use((req, res, next) => {
   if (applicationReady) return next();
+  if (isVercelRuntime) {
+    if (!applicationInitialization) {
+      return res.status(503).json({ error: "api_initializing", retryAfterSeconds: 2 });
+    }
+    return void applicationInitialization.then(() => next()).catch((error: any) => {
+      logErrorEvent("Vercel application initialization failed", error, {
+        path: req.path,
+        method: req.method,
+      });
+      if (res.headersSent) return;
+      res.status(503).json({ error: "api_initialization_failed" });
+    });
+  }
   if (req.path === "/health/live") {
     return res.status(200).json({ status: "alive", starting: true });
   }
@@ -1245,13 +1269,15 @@ app.use((req, res, next) => {
 
 // ── Start HTTP server immediately (Render needs it responding fast) ──────────
 const port = parseInt(process.env.PORT || "5000", 10);
-httpServer.listen({ port, host: "0.0.0.0" }, () => {
-  log(`serving on port ${port}`);
-});
+if (!isVercelRuntime) {
+  httpServer.listen({ port, host: "0.0.0.0" }, () => {
+    log(`serving on port ${port}`);
+  });
+}
 
 // ── Full startup: DB → routes → Vite SPA catch-all ───────────────────────────
 // IMPORTANT: Vite must come LAST so it never intercepts /api/* requests
-(async () => {
+applicationInitialization = (async () => {
   // 1. Cafe demo static files (no async work needed)
   const cafeDemoDir = path.resolve(process.cwd(), "public/cafe-demo");
   if (existsSync(cafeDemoDir)) {
@@ -1263,9 +1289,10 @@ httpServer.listen({ port, host: "0.0.0.0" }, () => {
 
   // 2. Connect to DB (health check already works via /api/health above)
   try {
-    await connectToDatabase();
+    await connectToDatabase({ applySavedDatabaseUris: !isVercelRuntime });
   } catch (err: any) {
     console.error("[Startup] ❌ MongoDB connection failed:", err.message);
+    if (isVercelRuntime) throw err;
     console.error("[Startup] ⚠️  Server running without DB — check MongoDB Atlas Network Access");
     console.error("[Startup]    → Atlas → Network Access → Add IP → 0.0.0.0/0 (Allow All)");
     // Don't crash — let the server stay up so health check keeps responding
@@ -1289,15 +1316,17 @@ httpServer.listen({ port, host: "0.0.0.0" }, () => {
   // Subdomain middleware FIRST — handles [slug].qiroxstudio.online requests
   registerSubdomainMiddleware(app);
   await registerRoutes(httpServer, app);
-  // Durable outbound-notification retries. This starts after routes and the
-  // database connection attempt, and is safe to run alongside existing mail/WA.
-  const { ensureNotificationTemplates, startNotificationWorker } = await import("./notifications/service");
-  await ensureNotificationTemplates().catch(error => console.error("[Notifications] template bootstrap:", error?.message || error));
-  startNotificationWorker();
-  const { startMailMonitor } = await import("./mail-monitor");
-  startMailMonitor();
+  if (!isVercelRuntime) {
+    // Durable outbound-notification retries. This starts after routes and the
+    // database connection attempt, and is safe to run alongside existing mail/WA.
+    const { ensureNotificationTemplates, startNotificationWorker } = await import("./notifications/service");
+    await ensureNotificationTemplates().catch(error => console.error("[Notifications] template bootstrap:", error?.message || error));
+    startNotificationWorker();
+    const { startMailMonitor } = await import("./mail-monitor");
+    startMailMonitor();
+  }
   registerQMeetRoutes(app);
-  startQMeetScheduler();
+  if (!isVercelRuntime) startQMeetScheduler();
   await registerInstallmentRoutes(app);
   registerAiRoutes(app);
   registerSandboxRoutes(app, httpServer);
@@ -1314,30 +1343,32 @@ httpServer.listen({ port, host: "0.0.0.0" }, () => {
 
   // ── Email Marketing Cron Jobs ────────────────────────────────────────────────
   // Daily bulk: every day at 9 AM
-  import("node-cron").then(({ default: cron }) => {
-    cron.schedule("0 9 * * *", async () => {
-      console.log("[EmailMarketing] Running daily bulk campaign...");
-      try {
-        const result = await runDailyBulkCampaign();
-        console.log(`[EmailMarketing] Daily bulk done: sent=${result.sent} skipped=${result.skipped}`);
-      } catch (err) {
-        console.error("[EmailMarketing] Daily bulk failed:", err);
-      }
-    }, { timezone: "Asia/Riyadh" });
+  if (!isVercelRuntime) {
+    import("node-cron").then(({ default: cron }) => {
+      cron.schedule("0 9 * * *", async () => {
+        console.log("[EmailMarketing] Running daily bulk campaign...");
+        try {
+          const result = await runDailyBulkCampaign();
+          console.log(`[EmailMarketing] Daily bulk done: sent=${result.sent} skipped=${result.skipped}`);
+        } catch (err) {
+          console.error("[EmailMarketing] Daily bulk failed:", err);
+        }
+      }, { timezone: "Asia/Riyadh" });
 
-    // Weekly interested collection: every Sunday at 10 AM
-    cron.schedule("0 10 * * 0", async () => {
-      console.log("[EmailMarketing] Running weekly interested collection...");
-      try {
-        const result = await runWeeklyInterestedCollection();
-        console.log(`[EmailMarketing] Weekly done: newLeads=${result.newLeads} followUpSent=${result.followUpSent}`);
-      } catch (err) {
-        console.error("[EmailMarketing] Weekly collection failed:", err);
-      }
-    }, { timezone: "Asia/Riyadh" });
+      // Weekly interested collection: every Sunday at 10 AM
+      cron.schedule("0 10 * * 0", async () => {
+        console.log("[EmailMarketing] Running weekly interested collection...");
+        try {
+          const result = await runWeeklyInterestedCollection();
+          console.log(`[EmailMarketing] Weekly done: newLeads=${result.newLeads} followUpSent=${result.followUpSent}`);
+        } catch (err) {
+          console.error("[EmailMarketing] Weekly collection failed:", err);
+        }
+      }, { timezone: "Asia/Riyadh" });
 
-    console.log("[EmailMarketing] Cron jobs scheduled (daily 9AM + weekly Sunday 10AM, Riyadh time)");
-  }).catch(() => {});
+      console.log("[EmailMarketing] Cron jobs scheduled (daily 9AM + weekly Sunday 10AM, Riyadh time)");
+    }).catch(() => {});
+  }
 
   app.use((err: any, req: Request, res: Response, next: NextFunction) => {
     const status = err.status || err.statusCode || 500;
@@ -1361,7 +1392,10 @@ httpServer.listen({ port, host: "0.0.0.0" }, () => {
   const workspaceRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
   const distPublicPath = path.join(workspaceRoot, "dist", "public");
   const hasPreBuiltDist = existsSync(path.join(distPublicPath, "index.html"));
-  if (process.env.NODE_ENV === "production") {
+  if (isVercelRuntime) {
+    // Vercel serves dist/public from its CDN; Express static middleware is not
+    // used for the Vercel deployment.
+  } else if (process.env.NODE_ENV === "production") {
     serveStatic(app);
   } else if (hasPreBuiltDist) {
     // Serve pre-built files with no-cache so they can be rebuilt without restart
@@ -1390,6 +1424,8 @@ httpServer.listen({ port, host: "0.0.0.0" }, () => {
   }
   applicationReady = true;
   console.log("[Startup] Application routes and frontend are ready");
+
+  if (isVercelRuntime) return;
 
   // Cron jobs
   const nodeCron = await import("node-cron");
@@ -1486,3 +1522,5 @@ httpServer.listen({ port, host: "0.0.0.0" }, () => {
     }
   }, 8000);
 })();
+
+export default app;

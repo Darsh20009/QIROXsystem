@@ -4,7 +4,9 @@ import { ensureInvestorDistributionIndex } from "./services/investor-distributio
 import { ensurePendingProjectSubscriptionRenewalIndex } from "./models/project-subscriptions";
 import { ensureProjectAddonSubscriptionActionIndex } from "./models/services";
 
-export async function connectToDatabase() {
+export async function connectToDatabase(
+  options: { applySavedDatabaseUris?: boolean } = {},
+) {
   if (!process.env.MONGODB_URI) {
     throw new Error("MONGODB_URI must be set. MongoDB is now the primary database.");
   }
@@ -15,12 +17,14 @@ export async function connectToDatabase() {
 
   const saved = await loadSystemSettings();
 
-  if (saved.mainDbUri && saved.mainDbUri !== process.env.MONGODB_URI) {
+  if (options.applySavedDatabaseUris !== false
+    && saved.mainDbUri
+    && saved.mainDbUri !== process.env.MONGODB_URI) {
     console.log("[DB] Applying saved mainDbUri from SystemSettings...");
     await connManager.switchMain(saved.mainDbUri, saved.prevMainDbUri || process.env.MONGODB_URI);
   }
 
-  if (saved.qmeetDbUri) {
+  if (options.applySavedDatabaseUris !== false && saved.qmeetDbUri) {
     await connManager.switchQMeet(saved.qmeetDbUri, saved.prevQmeetDbUri);
   }
 

@@ -1,7 +1,12 @@
 import fs from "fs";
+import os from "os";
 import path from "path";
 
-const SANDBOXES_ROOT = path.join(process.cwd(), "sandboxes");
+// Vercel only provides ephemeral writable storage. Keep the function import
+// viable, but do not imply sandbox files will persist across instances.
+const SANDBOXES_ROOT = process.env.VERCEL
+  ? path.join(os.tmpdir(), "qirox-sandboxes")
+  : path.join(process.cwd(), "sandboxes");
 
 if (!fs.existsSync(SANDBOXES_ROOT)) fs.mkdirSync(SANDBOXES_ROOT, { recursive: true });
 

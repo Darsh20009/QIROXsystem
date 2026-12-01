@@ -487,7 +487,12 @@ async function deletePushChallenge(challengeId: string) {
   await PushChallengeModel.deleteOne({ challengeId });
 }
 
-const uploadsDir = path.join(process.cwd(), "uploads");
+// Vercel's runtime filesystem is read-only except for its temporary directory.
+// The temporary path prevents cold-start failures; durable upload storage is
+// intentionally a separate migration because /tmp is not shared or permanent.
+const uploadsDir = process.env.VERCEL
+  ? path.join(os.tmpdir(), "qirox-uploads")
+  : path.join(process.cwd(), "uploads");
 if (!fs.existsSync(uploadsDir)) fs.mkdirSync(uploadsDir, { recursive: true });
 
 

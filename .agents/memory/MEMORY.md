@@ -55,6 +55,7 @@
 - [Face API lazy loading](face-api-lazy-loading.md) — Keep face-api.js behind a route-level lazy import; its browser chunk can contain Node require calls and crash eager page imports.
 - [Employee layout Map shadow](employee-layout-map-shadow.md) — Avoid importing a lucide icon as Map in EmployeeLayout; it shadows the native Map constructor used by workspace navigation.
 - [Managed provider capacity](managed-provider-capacity.md) — Railway/Render deployment is gated by verified capacity values and has a server-side kill switch; never assume public APIs expose billable usage.
+- [Vercel preview database isolation](vercel-preview-db-isolation.md) — API previews require a staging-only `MONGODB_URI`; if the key targets Preview and Production together, do not deploy database-backed code.
 - [Mongoose pre-save hooks](mongoose-presave-hooks.md) — On the current Mongoose runtime, synchronous pre-save hooks must not call a `next` callback.
 - [Codemagic iOS verification](codemagic-ios-verification.md) — Signed IPA confirmation requires an external Codemagic macOS runner; Replit Linux can only validate the configuration and install stage.
 - [Post-merge setup](post-merge-setup.md) — Use deterministic npm ci plus a rebuild; do not auto-run the legacy PostgreSQL push in the MongoDB-primary project.

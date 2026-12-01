@@ -9,9 +9,9 @@ import { rewriteSandboxPreviewPath } from "./sandbox-preview-path";
 
 const ENC_KEY_RAW = process.env.SANDBOX_ENC_KEY;
 if (!ENC_KEY_RAW) {
-  console.warn("[Sandbox] SANDBOX_ENC_KEY not set — using default key (set this env var for production security)");
+  console.warn("[Sandbox] SANDBOX_ENC_KEY is not set — sandbox secret operations will fail closed");
 }
-const ENC_KEY = (ENC_KEY_RAW || "qirox-sandbox-default-key-32ch").padEnd(32, "0").slice(0, 32);
+const ENC_KEY = ENC_KEY_RAW?.padEnd(32, "0").slice(0, 32) || "";
 const ENC_ALGO = "aes-256-cbc" as const;
 
 const PREVIEW_TOKEN_TTL = 15 * 60 * 1000;
@@ -39,6 +39,7 @@ function verifyPreviewToken(token: string): { userId: string; projectId: string 
 }
 
 function encrypt(text: string): { encrypted: string; iv: string } {
+  if (!ENC_KEY_RAW) throw new Error("SANDBOX_ENC_KEY is required for sandbox secret operations");
   const iv = crypto.randomBytes(16);
   const cipher = crypto.createCipheriv(ENC_ALGO, Buffer.from(ENC_KEY), iv);
   let encrypted = cipher.update(text, "utf8", "hex");
@@ -61,6 +62,7 @@ export async function persistMissingSandboxEnvironment(projectId: any, values: R
 }
 
 function decrypt(encrypted: string, ivHex: string): string {
+  if (!ENC_KEY_RAW) throw new Error("SANDBOX_ENC_KEY is required for sandbox secret operations");
   const decipher = crypto.createDecipheriv(ENC_ALGO, Buffer.from(ENC_KEY), Buffer.from(ivHex, "hex"));
   let decrypted = decipher.update(encrypted, "hex", "utf8");
   decrypted += decipher.final("utf8");
