@@ -62,6 +62,9 @@ export const FeatureFlag = {
   // ── Design System V2 — Phase 2 (Contact / Systems / Service Detail) ─────────
   DS_V2_PHASE2_PAGES:       "FEATURE_DS_V2_PHASE2_PAGES",
   DEVICE_VARIANTS_V2:       "FEATURE_DEVICE_VARIANTS_V2",
+
+  // ── Authentication and navigation experience ──────────────────────────────
+  LOGIN_NAV_V1:             "FEATURE_LOGIN_NAV_V1",
 } as const;
 
 export type FeatureFlagName = typeof FeatureFlag[keyof typeof FeatureFlag];
@@ -123,6 +126,9 @@ export class FeatureFlagEngine {
     // Design System V2 — Phase 2 pages: Contact/Systems/Service Detail (off by default)
     [FeatureFlag.DS_V2_PHASE2_PAGES,   false],
     [FeatureFlag.DEVICE_VARIANTS_V2,   false],
+
+    // User-approved Workspace login and subtle route transitions; emergency kill switch.
+    [FeatureFlag.LOGIN_NAV_V1,         true],
 
     // All V4 product flags off by default — activated via env or override
     [FeatureFlag.HOME_V4,              false],

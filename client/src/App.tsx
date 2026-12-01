@@ -24,6 +24,7 @@ import QiroxCompanion from "@/components/QiroxCompanion";
 import { AntiDevTools } from "@/components/AntiDevTools";
 import { OfflineBanner } from "@/components/OfflineBanner";
 import QiroxLoadingScreen from "@/components/QiroxLoadingScreen";
+import QiroxRouteTransition from "@/components/QiroxRouteTransition";
 import PixelTracking from "@/components/PixelTracking";
 import RoleGuard from "@/components/RoleGuard";
 // Sprint 003 — feature-flag guard for Dashboard V2
@@ -298,6 +299,7 @@ const CLIENT_BLOCKED_ROUTE_PREFIXES = ["/admin", "/employee", "/supplier", "/sal
 function PublicRouter() {
   return (
     <Suspense fallback={<QiroxLoadingScreen />}>
+      <QiroxRouteTransition>
       <Switch>
         <Route path="/" component={HomeGate} />
         <Route path="/about" component={About} />
@@ -352,6 +354,7 @@ function PublicRouter() {
         <Route path="/support" component={PublicSupport} />
         <Route component={NotFound} />
       </Switch>
+      </QiroxRouteTransition>
     </Suspense>
   );
 }
@@ -359,6 +362,7 @@ function PublicRouter() {
 function AdminRouter() {
   return (
     <Suspense fallback={<QiroxLoadingScreen />}>
+      <QiroxRouteTransition>
       <Switch>
         <Route path="/dashboard" component={G_Dashboard} />
         {/* Sprint 003 — Customer Journey V2 — gated behind FEATURE_DASHBOARD_V2 */}
@@ -518,6 +522,7 @@ function AdminRouter() {
         <Route path="/admin/settings"><AdminSettingsRedirect /></Route>
         <Route component={NotFound} />
       </Switch>
+      </QiroxRouteTransition>
     </Suspense>
   );
 }

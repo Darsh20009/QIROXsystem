@@ -1,0 +1,142 @@
+.qirox-loading-card {
+  width: min(100%, 360px);
+  padding: 30px;
+  border: 1px solid rgba(18, 39, 66, 0.1);
+  border-radius: 20px;
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow: 0 24px 72px rgba(18, 39, 66, 0.1);
+}
+
+.dark .qirox-loading-card {
+  border-color: rgba(255, 255, 255, 0.12);
+  background: rgba(17, 24, 39, 0.96);
+  box-shadow: 0 24px 72px rgba(0, 0, 0, 0.24);
+}
+
+.qirox-loading-card--compact {
+  width: min(100%, 300px);
+  padding: 22px;
+}
+
+.qirox-loading-brand {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+}
+
+.qirox-loading-mark {
+  position: relative;
+  display: grid;
+  width: 58px;
+  height: 58px;
+  place-items: center;
+  flex: none;
+}
+
+.qirox-loading-mark--compact {
+  width: 46px;
+  height: 46px;
+}
+
+.qirox-loading-mark img {
+  position: relative;
+  z-index: 1;
+  width: 38px;
+  height: 38px;
+  object-fit: contain;
+}
+
+.qirox-loading-mark--compact img {
+  width: 30px;
+  height: 30px;
+}
+
+.qirox-loading-ring {
+  position: absolute;
+  inset: 0;
+  border: 2px solid rgba(36, 111, 203, 0.15);
+  border-top-color: #246fcb;
+  border-radius: 9999px;
+  animation: qirox-loading-spin 1.35s linear infinite;
+}
+
+.qirox-loading-wordmark {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: #102744;
+}
+
+.dark .qirox-loading-wordmark {
+  color: #e7eef8;
+}
+
+.qirox-loading-wordmark strong {
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: 0.2em;
+}
+
+.qirox-loading-wordmark small {
+  color: #718096;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+}
+
+.qirox-loading-label {
+  margin: 22px 0 16px;
+  color: #526479;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.dark .qirox-loading-label {
+  color: #b8c4d3;
+}
+
+.qirox-loading-rail {
+  height: 3px;
+  overflow: hidden;
+  border-radius: 9999px;
+  background: #e8eef5;
+}
+
+.dark .qirox-loading-rail {
+  background: #29384a;
+}
+
+.qirox-loading-rail span {
+  display: block;
+  width: 32%;
+  height: 100%;
+  border-radius: inherit;
+  background: #246fcb;
+  animation: qirox-loading-sweep 1.4s ease-in-out infinite;
+}
+
+@keyframes qirox-loading-spin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes qirox-loading-sweep {
+  0% { transform: translateX(-120%); }
+  100% { transform: translateX(420%); }
+}
+
+[dir="rtl"] .qirox-loading-rail span {
+  animation-direction: reverse;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .qirox-loading-ring,
+  .qirox-loading-rail span {
+    animation: none;
+  }
+
+  .qirox-loading-rail {
+    display: none;
+  }
+}

@@ -1,4 +1,4 @@
-const CACHE_NAME = "qirox-v25";
+const CACHE_NAME = "qirox-v26";
 const RUNTIME_CACHE = "qirox-runtime-v24";
 
 const STATIC_ASSETS = [

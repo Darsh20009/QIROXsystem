@@ -61,7 +61,7 @@
 - [Post-merge setup](post-merge-setup.md) — Use deterministic npm ci plus a rebuild; do not auto-run the legacy PostgreSQL push in the MongoDB-primary project.
 - [HTTP route test sessions](http-route-test-sessions.md) — Mongo-backed route tests must isolate the session store or the test process can remain open after all assertions pass.
 - [Project integration secret policy](project-integration-secret-policy.md) — Environment Variables receives a placeholder only; raw integration secrets remain one-time and are never persisted in specs.
-- [GitHub repository provisioning](github-repository-provisioning.md) — One stable repo per project; managed/pinned identity plus lease fencing and versioned visibility prevent duplicate or stale writes.
+- [GitHub repository provisioning](github-repository-provisioning.md) — Keep new QIROX feature work in GitHub history; preserve one stable repository per project.
 - [Project code backups](project-code-backups.md) — Protect project code with a GitHub backup ref before any ZIP replacement; never write an empty or secret-bearing archive.
 - [Project completion subscription flow](project-subscription-http-flow.md) — Close responses must wait for subscription activation, and project serialization must strip credential-like fields.
 - [Email inbox alert routing](mail-inbox-alert-routing.md) — Inbound mailbox alerts must never route to the CTO; preserve other configured recipients and mailbox access.

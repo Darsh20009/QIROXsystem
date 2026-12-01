@@ -10,6 +10,7 @@ import {
   FEATURE_FLAGS_QUERY_KEY,
   FLAG_CUSTOMER_JOURNEY_V2,
   FLAG_DASHBOARD_V2,
+  FLAG_LOGIN_NAV_V1,
 } from "../constants";
 
 // ── Raw API response shape ────────────────────────────────────────────────────
@@ -39,6 +40,7 @@ export interface UseFeatureFlagsResult {
   flags: ClientFeatureFlags;
   isCustomerJourneyV2: boolean;
   isDashboardV2: boolean;
+  isLoginNavV1: boolean;
   isLoading: boolean;
   isError: boolean;
 }
@@ -63,6 +65,9 @@ export function useFeatureFlags(): UseFeatureFlagsResult {
     flags,
     isCustomerJourneyV2: Boolean(flags[FLAG_CUSTOMER_JOURNEY_V2]),
     isDashboardV2:        Boolean(flags[FLAG_DASHBOARD_V2]),
+    // The approved login experience is on by default; an explicit false from
+    // the API immediately restores the unchanged legacy login and transitions.
+    isLoginNavV1: flags[FLAG_LOGIN_NAV_V1] ?? true,
     isLoading,
     isError,
   };

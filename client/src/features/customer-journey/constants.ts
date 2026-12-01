@@ -148,3 +148,4 @@ export const FEATURE_FLAGS_QUERY_KEY = ["public-feature-flags"] as const;
 export const FLAG_CUSTOMER_JOURNEY_V2 = "FEATURE_CUSTOMER_JOURNEY_V2";
 export const FLAG_DASHBOARD_V2        = "FEATURE_DASHBOARD_V2";
 export const FLAG_NATIVE_SFU          = "FEATURE_NATIVE_SFU";
+export const FLAG_LOGIN_NAV_V1        = "FEATURE_LOGIN_NAV_V1";

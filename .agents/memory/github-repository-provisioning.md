@@ -26,3 +26,9 @@ System-generated repositories receive a dependency-free QIROX starter workspace 
 **Why:** A time-only lease can expire while external GitHub work is still running, creating repositories in different accounts or letting an old visibility write reverse a newer administrator choice.
 
 **How to apply:** Any future GitHub setup or retry path must reuse the deterministic name, adopt create conflicts, use the managed/pinned identity, verify lease ownership around external calls, and carry the visibility version into metadata writes. Never overwrite a configured repository URL during retry; seed only system-generated repositories.
+
+For QIROX feature work, the user wants every new feature represented in GitHub history, not only in the local workspace.
+
+**Why:** the user asked.
+
+**How to apply:** Keep GitHub history as part of future QIROX feature delivery.
