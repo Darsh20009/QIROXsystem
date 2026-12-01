@@ -7,4 +7,4 @@ Vercel Preview deployments of the QIROX API must use a distinct staging-only `MO
 
 **Why:** API startup can create indexes and load database settings. A preview that shares Production's URI can affect live data even when its deployment target is Preview.
 
-**How to apply:** Inspect environment-variable keys and target scopes only. Require confirmation that Preview points to a separate staging database before deployment or database-backed requests. Keep database URIs stored in application settings from overriding Vercel's explicit environment target.
+**How to apply:** Inspect environment-variable keys and target scopes only. Require confirmation that Preview points to a separate staging database before deployment or database-backed requests. Keep database URIs stored in application settings from overriding Vercel's explicit environment target. Preview URLs are protected by Vercel Authentication; anonymous HTTP checks redirect to SSO, so runtime verification needs an authorized Vercel path.
