@@ -14,6 +14,8 @@ export type GitHubRepositoryMetadata = {
   htmlUrl: string;
   private: boolean;
   visibility: GitHubRepositoryVisibility;
+  defaultBranch?: string;
+  created?: boolean;
 };
 
 export function githubRepositoryName(projectName: unknown, projectId?: unknown): string {
@@ -179,6 +181,7 @@ function repositoryMetadata(repository: any, ownerFallback: string): GitHubRepos
     htmlUrl: String(repository.html_url || `https://github.com/${owner}/${repository.name}`),
     private: Boolean(repository.private),
     visibility: repository.private ? "private" : "public",
+    defaultBranch: String(repository.default_branch || ""),
   };
 }
 
@@ -188,6 +191,8 @@ export async function ensureGitHubRepository(input: {
   description?: string;
   visibility: GitHubRepositoryVisibility;
   expectedProjectMarker?: string;
+  autoInit?: boolean;
+  allowVisibilityUpdate?: boolean;
 }): Promise<GitHubRepositoryMetadata> {
   if (!input.token) throw githubRepositoryError("GitHub connection is not configured");
   const account = await githubFetch("/user", input.token);
@@ -200,6 +205,9 @@ export async function ensureGitHubRepository(input: {
       throw githubRepositoryError("اسم المستودع محجوز لمستودع آخر. اختر اسماً مختلفاً؛ لم يتم تغيير الكود الموجود.", 409);
     }
     if (Boolean(existing.private) !== (input.visibility === "private")) {
+      if (input.allowVisibilityUpdate === false) {
+        throw githubRepositoryError("المستودع موجود بإعداد خصوصية مختلف؛ لم يتم تغييره.", 409);
+      }
       const updated = await githubFetch(`/repos/${encodeURIComponent(owner)}/${encodeURIComponent(input.name)}`, input.token, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -220,7 +228,7 @@ export async function ensureGitHubRepository(input: {
         name: input.name,
         description: input.description || "QIROX project repository",
         private: input.visibility === "private",
-        auto_init: true,
+        auto_init: input.autoInit !== false,
       }),
     });
     return { ...repositoryMetadata(created, owner), created: true };

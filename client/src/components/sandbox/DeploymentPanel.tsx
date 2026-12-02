@@ -10,6 +10,8 @@ import {
   Image as ImageIcon,
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
+import { useFeatureFlags } from "@/features/customer-journey/hooks/use-feature-flags";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 interface DeploymentPanelProps {
   projectId: string;
@@ -23,6 +25,14 @@ interface SandboxProject {
   buildCmd?: string;
   startCmd?: string;
   logoUrl?: string;
+}
+
+interface DeploymentProviderOption {
+  id: string;
+  label: string;
+  configured: boolean;
+  deployable: boolean;
+  description?: string;
 }
 
 function parseRepo(value: string) {
@@ -47,8 +57,11 @@ export function DeploymentPanel({ projectId, onDownload }: DeploymentPanelProps)
   const ar = lang === "ar";
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const { flags: featureFlags } = useFeatureFlags();
+  const buildLifecycleEnabled = featureFlags.FEATURE_QIROX_BUILD_V1 ?? true;
   const [customDomain, setCustomDomain] = useState("");
   const [logoUrl, setLogoUrl] = useState("");
+  const [providerChoice, setProviderChoice] = useState("");
   const [preflightResult, setPreflightResult] = useState<{
     success: boolean;
     skipped?: boolean;
@@ -65,6 +78,10 @@ export function DeploymentPanel({ projectId, onDownload }: DeploymentPanelProps)
   const { data: config } = useQuery<any>({
     queryKey: ["/api/deploy/config"],
   });
+  const providers: DeploymentProviderOption[] = Array.isArray(config?.providers) ? config.providers : [];
+  const selectedProvider = providerChoice || String(config?.mode || "simulation");
+  const selectedProviderInfo = providers.find((item) => item.id === selectedProvider);
+  const simulationSelected = selectedProvider === "simulation";
   const { data: deploymentProjects, isLoading: projectsLoading } = useQuery<any[]>({
     queryKey: ["/api/deploy/projects"],
     retry: false,
@@ -101,7 +118,9 @@ export function DeploymentPanel({ projectId, onDownload }: DeploymentPanelProps)
         buildCommand: project?.buildCmd || "npm run build",
         startCommand: project?.startCmd || "npm start",
         outputDir: "dist",
-        provider: config?.mode === "vercel" ? "vercel" : "simulation",
+        provider: buildLifecycleEnabled
+          ? selectedProvider
+          : (config?.mode === "vercel" ? "vercel" : "simulation"),
         logoUrl: logoUrl.trim(),
         envVars: (sandboxEnvVars || [])
           .filter((item) => item.key && item.value)
@@ -115,7 +134,12 @@ export function DeploymentPanel({ projectId, onDownload }: DeploymentPanelProps)
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/deploy/projects"] });
-      toast({ title: ar ? "تم تجهيز مشروع النشر" : "Deployment project is ready" });
+      toast({
+        title: ar ? "تم تجهيز مشروع النشر" : "Deployment project is ready",
+        description: simulationSelected
+          ? (ar ? "محاكاة فقط — لم يتم إنشاء خدمة عامة." : "Simulation only — no public service was created.")
+          : undefined,
+      });
     },
     onError: (error: Error) => toast({ title: ar ? "تعذر تجهيز النشر" : "Deployment setup failed", description: error.message, variant: "destructive" }),
   });
@@ -175,10 +199,17 @@ export function DeploymentPanel({ projectId, onDownload }: DeploymentPanelProps)
       }
       return res.json();
     },
-    onSuccess: () => {
+    onSuccess: (result: any) => {
       queryClient.invalidateQueries({ queryKey: ["/api/deploy/projects", activeDeployment?.id] });
       queryClient.invalidateQueries({ queryKey: ["/api/deploy/projects", activeDeployment?.id, "runs"] });
-      toast({ title: ar ? "بدأ النشر" : "Deployment started" });
+      toast({
+        title: result?.isSimulated
+          ? (ar ? "اكتملت المحاكاة فقط" : "Simulation completed only")
+          : (ar ? "بدأ النشر" : "Deployment started"),
+        description: result?.isSimulated
+          ? (ar ? "لم تُرفع الملفات ولم يُنشأ رابط عام." : "No files were uploaded and no public URL was created.")
+          : undefined,
+      });
     },
     onError: (error: Error) => toast({ title: ar ? "لم يبدأ النشر" : "Deployment was not started", description: error.message, variant: "destructive" }),
   });
@@ -202,7 +233,10 @@ export function DeploymentPanel({ projectId, onDownload }: DeploymentPanelProps)
   });
 
   const status = activeDeployment?.status || "idle";
-  const liveUrl = activeDeployment?.customDomain
+  const simulatedDeployment = activeDeployment?.isSimulated === true || activeDeployment?.provider === "simulation";
+  const liveUrl = simulatedDeployment
+    ? ""
+    : activeDeployment?.customDomain
     ? `https://${activeDeployment.customDomain}`
     : activeDeployment?.domain
       ? `https://${activeDeployment.domain}`
@@ -212,6 +246,10 @@ export function DeploymentPanel({ projectId, onDownload }: DeploymentPanelProps)
   useEffect(() => {
     if (project?.logoUrl && !logoUrl) setLogoUrl(project.logoUrl);
   }, [project?.logoUrl, logoUrl]);
+
+  useEffect(() => {
+    setProviderChoice("");
+  }, [projectId]);
 
   return (
     <div className="flex h-full flex-col overflow-y-auto bg-background text-foreground">
@@ -295,14 +333,43 @@ export function DeploymentPanel({ projectId, onDownload }: DeploymentPanelProps)
                   <div>
                     <div className="text-xs font-semibold">{ar ? "جهّز أول نشر" : "Prepare your first deployment"}</div>
                     <p className="mt-1 text-[11px] leading-5 text-muted-foreground">
-                      {ar ? "سيتم إنشاء مشروع نشر مرتبط بنفس مستودع GitHub، مع رابط QIROX Cloud تلقائياً." : "Create a deployment project linked to this GitHub repository with a QIROX Cloud URL."}
+                      {ar ? "اختر مزوداً متصلاً. وضع المحاكاة لا ينشئ خدمة عامة أو رابطاً حياً." : "Choose a connected provider. Simulation does not create a public service or live URL."}
                     </p>
                   </div>
                 </div>
+                {buildLifecycleEnabled && (
+                  <div className="mb-3 space-y-2">
+                    <Select value={selectedProvider} onValueChange={setProviderChoice}>
+                      <SelectTrigger className="h-9 text-xs" data-testid="select-deployment-provider">
+                        <SelectValue placeholder={ar ? "اختر مزود النشر" : "Choose a provider"} />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {providers.map((provider) => (
+                          <SelectItem key={provider.id} value={provider.id} disabled={!provider.deployable}>
+                            {provider.id === "simulation"
+                              ? (ar ? "محاكاة فقط (بدون نشر عام)" : "Simulation only (no public deploy)")
+                              : provider.label}
+                            {!provider.deployable ? (ar ? " — غير متصل" : " — not connected") : ""}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    {selectedProviderInfo?.description && (
+                      <p className="text-[10px] leading-4 text-muted-foreground">{selectedProviderInfo.description}</p>
+                    )}
+                    {simulationSelected && (
+                      <p className="rounded-md border border-amber-500/30 bg-amber-500/5 p-2 text-[10px] leading-4 text-amber-800 dark:text-amber-200" role="status">
+                        {ar
+                          ? "المحاكاة لا ترفع الكود ولا تنشئ رابطاً عاماً. اختر Vercel أو Render أو Railway بعد ربطه للنشر الفعلي."
+                          : "Simulation does not upload code or create a public URL. Connect Vercel, Render, or Railway for a real deployment."}
+                      </p>
+                    )}
+                  </div>
+                )}
                 <Button
                   className="h-9 w-full bg-foreground text-xs font-semibold text-background hover:bg-foreground/80"
                   onClick={() => createMutation.mutate()}
-                  disabled={createMutation.isPending || projectsLoading}
+                  disabled={createMutation.isPending || projectsLoading || (buildLifecycleEnabled && (!config || !selectedProviderInfo?.deployable))}
                   data-testid="button-create-deployment"
                 >
                   {createMutation.isPending ? <Loader2 className="me-2 h-4 w-4 animate-spin" /> : <Rocket className="me-2 h-4 w-4" />}
@@ -314,11 +381,20 @@ export function DeploymentPanel({ projectId, onDownload }: DeploymentPanelProps)
                 <div className="rounded-xl border border-border bg-card p-3">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
-                      {status === "live" ? <CheckCircle2 className="h-4 w-4 text-foreground" /> : <CircleDot className="h-4 w-4 text-muted-foreground" />}
-                      <span className="text-xs font-semibold">{statusLabel(status, ar)}</span>
+                      {status === "live" && !simulatedDeployment ? <CheckCircle2 className="h-4 w-4 text-foreground" /> : <CircleDot className="h-4 w-4 text-muted-foreground" />}
+                      <span className="text-xs font-semibold">
+                        {simulatedDeployment
+                          ? (ar ? "محاكاة فقط — غير منشور" : "Simulation only — not published")
+                          : statusLabel(status, ar)}
+                      </span>
                     </div>
-                    <span className="text-[10px] text-muted-foreground" dir="ltr">{activeDeployment.provider || "simulation"}</span>
+                    <span className="text-[10px] text-muted-foreground" dir="ltr">{simulatedDeployment ? "simulation" : activeDeployment.provider}</span>
                   </div>
+                  {simulatedDeployment && (
+                    <p className="mt-2 text-[10px] leading-4 text-amber-800 dark:text-amber-200">
+                      {ar ? "لم يتم رفع الملفات إلى مزود ولم يُنشأ رابط عام." : "No provider received the files and no public URL was created."}
+                    </p>
+                  )}
                   {liveUrl && (
                     <a href={liveUrl} target="_blank" rel="noreferrer" className="mt-3 flex items-center gap-2 rounded-lg bg-muted px-2.5 py-2 text-[11px] text-foreground hover:bg-accent" dir="ltr">
                       <Globe2 className="h-3.5 w-3.5" />
@@ -335,7 +411,11 @@ export function DeploymentPanel({ projectId, onDownload }: DeploymentPanelProps)
                   data-testid="button-deploy-project"
                 >
                   {deployMutation.isPending ? <Loader2 className="me-2 h-4 w-4 animate-spin" /> : <Rocket className="me-2 h-4 w-4" />}
-                   {status === "live" ? (ar ? "فحص ثم نشر نسخة جديدة" : "Check & deploy new version") : (ar ? "فحص ثم نشر الآن" : "Check & deploy now")}
+                   {simulatedDeployment
+                     ? (ar ? "تشغيل محاكاة فقط" : "Run simulation only")
+                     : status === "live"
+                       ? (ar ? "فحص ثم نشر نسخة جديدة" : "Check & deploy new version")
+                       : (ar ? "فحص ثم نشر الآن" : "Check & deploy now")}
                 </Button>
 
                  <div className="rounded-xl border border-border bg-card p-3">
@@ -370,7 +450,7 @@ export function DeploymentPanel({ projectId, onDownload }: DeploymentPanelProps)
                    )}
                  </div>
 
-                <div className="rounded-xl border border-border bg-card p-3">
+                {!simulatedDeployment && <div className="rounded-xl border border-border bg-card p-3">
                   <div className="mb-2 flex items-center gap-2 text-xs font-semibold">
                     <Globe2 className="h-4 w-4 text-foreground" />
                     {ar ? "النطاق الخاص" : "Custom domain"}
@@ -397,7 +477,7 @@ export function DeploymentPanel({ projectId, onDownload }: DeploymentPanelProps)
                     <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-foreground" />
                     <span>{ar ? `أضف CNAME إلى ${activeDeployment.domain || "رابط QIROX Cloud"} ثم انتظر التحقق.` : `Add a CNAME pointing to ${activeDeployment.domain || "your QIROX Cloud URL"} and wait for verification.`}</span>
                   </div>
-                </div>
+                </div>}
 
                 <div className="rounded-xl border border-border bg-card p-3">
                   <div className="mb-2 flex items-center gap-2 text-xs font-semibold">

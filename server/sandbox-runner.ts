@@ -3,6 +3,7 @@ import path from "path";
 import net from "node:net";
 import { getProjectDir } from "./sandbox-fs";
 import { pushToUser, broadcastSandboxLog } from "./ws";
+import { createSandboxEnvironment } from "./sandbox-env";
 
 const ALLOWED_COMMANDS = [
   "node", "npm", "npx", "python", "python3", "pip", "pip3",
@@ -104,12 +105,10 @@ export async function startProcess(
   const cwd = getProjectDir(projectId);
   const port = allocatePort();
 
-  const envVars: Record<string, string> = {
-    ...process.env as Record<string, string>,
-    ...(opts.env || {}),
+  const envVars = createSandboxEnvironment(projectId, opts.env || {}, {
     PORT: String(port),
     NODE_ENV: "development",
-  };
+  });
 
   if (opts.installCmd) {
     // SEC-CRIT-002: installCmd is user-settable via the project settings API

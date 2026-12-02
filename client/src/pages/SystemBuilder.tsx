@@ -11,6 +11,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
+import { useFeatureFlags } from "@/features/customer-journey/hooks/use-feature-flags";
 import {
   Plus, Code2, Globe, Server, FileCode, Trash2, Play, Square,
   MoreVertical, Loader2, FolderOpen, Pencil, type LucideIcon
@@ -31,6 +32,9 @@ interface SandboxProject {
   createdAt?: string;
   updatedAt?: string;
   logoUrl?: string;
+  githubRepo?: string;
+  githubProvisioningStatus?: string;
+  githubError?: string;
 }
 
 interface TemplateMeta {
@@ -55,10 +59,13 @@ export default function SystemBuilder() {
   const [, navigate] = useLocation();
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const { flags: featureFlags, isLoading: featureFlagsLoading } = useFeatureFlags();
+  const buildLifecycleEnabled = featureFlags.FEATURE_QIROX_BUILD_V1 ?? true;
   const [dialogOpen, setDialogOpen] = useState(false);
   const [newName, setNewName] = useState("");
   const [newDesc, setNewDesc] = useState("");
   const [newTemplate, setNewTemplate] = useState("blank");
+  const [createGitHubRepo, setCreateGitHubRepo] = useState(true);
   const [renameDialog, setRenameDialog] = useState<{ id: string; name: string } | null>(null);
   const [renameName, setRenameName] = useState("");
 
@@ -72,6 +79,7 @@ export default function SystemBuilder() {
         name: newName,
         description: newDesc,
         template: newTemplate,
+        createGitHubRepo: buildLifecycleEnabled && createGitHubRepo,
       });
       return res.json();
     },
@@ -81,7 +89,14 @@ export default function SystemBuilder() {
       setNewName("");
       setNewDesc("");
       setNewTemplate("blank");
-      toast({ title: ar ? "تم إنشاء المشروع" : "Project created" });
+      setCreateGitHubRepo(true);
+      toast({
+        title: data.githubError
+          ? (ar ? "تم إنشاء المشروع، لكن ربط GitHub يحتاج متابعة" : "Project created; GitHub needs attention")
+          : (ar ? "تم إنشاء المشروع" : "Project created"),
+        description: data.githubError || (data.githubRepo ? data.githubRepo : undefined),
+        variant: data.githubError ? "destructive" : undefined,
+      });
       navigate(`/employee/system-builder/${data.id}`);
     },
     onError: (err: Error) => {
@@ -165,14 +180,37 @@ export default function SystemBuilder() {
                     <SelectItem value="nextjs">Next.js</SelectItem>
                   </SelectContent>
                 </Select>
+                {buildLifecycleEnabled && (
+                  <label className="flex items-start gap-3 rounded-lg border border-border bg-muted/30 p-3 text-sm">
+                    <input
+                      type="checkbox"
+                      className="mt-1 h-4 w-4 accent-primary"
+                      checked={createGitHubRepo}
+                      onChange={(event) => setCreateGitHubRepo(event.target.checked)}
+                      data-testid="checkbox-create-github-repo"
+                    />
+                    <span className="space-y-1">
+                      <span className="block font-medium">
+                        {ar ? "أنشئ مستودع GitHub خاصاً ومستقلاً" : "Create a separate private GitHub repository"}
+                      </span>
+                      <span className="block text-xs leading-5 text-muted-foreground">
+                        {ar
+                          ? "سيُنشأ مستودع جديد في حساب GitHub المتصل ويُرفع إليه قالب المشروع. اضغط إنشاء للموافقة على ذلك."
+                          : "Creates a new repository in the connected GitHub account and uploads this project template. Clicking Create approves this action."}
+                      </span>
+                    </span>
+                  </label>
+                )}
                 <Button
                   className="w-full"
                   onClick={() => createMutation.mutate()}
-                  disabled={!newName.trim() || createMutation.isPending}
+                  disabled={!newName.trim() || createMutation.isPending || featureFlagsLoading}
                   data-testid="button-create-project"
                 >
                   {createMutation.isPending && <Loader2 className="w-4 h-4 me-2 animate-spin" />}
-                  {ar ? "إنشاء" : "Create"}
+                  {createGitHubRepo && buildLifecycleEnabled
+                    ? (ar ? "إنشاء المشروع والمستودع" : "Create project and repository")
+                    : (ar ? "إنشاء" : "Create")}
                 </Button>
               </div>
             </DialogContent>

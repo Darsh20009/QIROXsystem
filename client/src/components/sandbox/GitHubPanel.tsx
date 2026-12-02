@@ -94,6 +94,7 @@ export function GitHubPanel({ projectId, adminOrderId, beforePush }: GitHubPanel
         repoUrl: importUrl,
         pat: importPat || undefined,
         branch: importBranch,
+        replaceExisting: true,
       });
     },
     onSuccess: () => {
@@ -220,7 +221,12 @@ export function GitHubPanel({ projectId, adminOrderId, beforePush }: GitHubPanel
         <Button
           size="sm"
           className="w-full h-7 text-xs"
-          onClick={() => importMutation.mutate()}
+          onClick={() => {
+            const message = ar
+              ? "سيستبدل الاستيراد ملفات مساحة العمل الحالية. إذا فشل التحميل ستبقى النسخة الحالية محفوظة. هل تريد المتابعة؟"
+              : "Import will replace the current workspace files. If cloning fails, the current files will be restored. Continue?";
+            if (window.confirm(message)) importMutation.mutate();
+          }}
           disabled={!importUrl.trim() || importMutation.isPending}
           data-testid="button-import-repo"
         >

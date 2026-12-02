@@ -2,6 +2,7 @@ import { spawn } from "child_process";
 import { getOpenAIClient } from "./lib/openai-client";
 import { listTree, readFile, writeFile, getProjectDir } from "./sandbox-fs";
 import { sanitizeCommand } from "./sandbox-runner";
+import { createSandboxEnvironment } from "./sandbox-env";
 
 const MAX_CONTEXT_FILES = 24;
 const MAX_CONTEXT_BYTES = 100_000;
@@ -309,7 +310,7 @@ auto-run: ${options.autoRun !== false ? "true" : "false"}`;
     for (const command of commands) {
       commandsRun.push(command);
       emit(options, "stdout", `\n▶ ${command}\n`);
-      const result = await runCommand(options.projectId, command, { ...process.env as Record<string, string>, ...(options.env || {}) }, options);
+      const result = await runCommand(options.projectId, command, createSandboxEnvironment(options.projectId, options.env || {}), options);
       verification.push({ command, ok: result.ok, output: result.output });
       if (!result.ok) {
         feedback += `فشل الأمر ${command}:\n${result.output}\n`;

@@ -66,6 +66,9 @@ export const FeatureFlag = {
   // ── Authentication and navigation experience ──────────────────────────────
   LOGIN_NAV_V1:             "FEATURE_LOGIN_NAV_V1",
 
+  // ── QIROX Build lifecycle ──────────────────────────────────────────────────
+  QIROX_BUILD_V1:           "FEATURE_QIROX_BUILD_V1",
+
   // ── Role-based daily AI brief ─────────────────────────────────────────────
   DAILY_ROLE_BRIEF:         "FEATURE_DAILY_ROLE_BRIEF",
 } as const;
@@ -132,6 +135,9 @@ export class FeatureFlagEngine {
 
     // User-approved Workspace login and subtle route transitions; emergency kill switch.
     [FeatureFlag.LOGIN_NAV_V1,         true],
+
+    // QIROX Build uses existing workspace, GitHub, and deployment services.
+    [FeatureFlag.QIROX_BUILD_V1,       true],
 
     // Role-based daily brief — off until QA enables it.
     [FeatureFlag.DAILY_ROLE_BRIEF,     false],

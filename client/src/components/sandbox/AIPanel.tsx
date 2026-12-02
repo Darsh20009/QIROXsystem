@@ -128,6 +128,14 @@ export function AIPanel({ projectId, activeFile, selectedElement, onApplyToEdito
         </SelectContent>
       </Select>
 
+      {mode === "agent" && (
+        <p className="rounded-md border border-border bg-muted/30 px-2.5 py-2 text-[10px] leading-4 text-muted-foreground">
+          {ar
+            ? "الوكيل يعدّل ملفات مساحة هذا المشروع ويشغّل فحوصه فقط. رفع GitHub والنشر الخارجي يحتاجان إجراءً منفصلاً منك."
+            : "The agent edits this project workspace and runs its checks. GitHub pushes and external deployments require separate actions from you."}
+        </p>
+      )}
+
       {activeFile && (mode === "edit" || mode === "explain") && (
         <div className="text-xs text-muted-foreground bg-muted/50 rounded px-2 py-1">
           {ar ? "الملف:" : "File:"} <span className="font-mono">{activeFile}</span>

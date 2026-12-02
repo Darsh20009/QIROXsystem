@@ -62,6 +62,12 @@ export function isDeploymentProvider(value: unknown): value is DeploymentProvide
   return ["simulation", "vercel", "railway", "render"].includes(String(value));
 }
 
+export function isRealDeployment(project: { provider?: unknown; isSimulated?: unknown } | null | undefined): boolean {
+  return Boolean(project)
+    && project?.provider !== "simulation"
+    && project?.isSimulated !== true;
+}
+
 export function getDeploymentProvidersConfig() {
   const provider = (id: DeploymentProvider, configured: boolean, description: string) => ({
     id,

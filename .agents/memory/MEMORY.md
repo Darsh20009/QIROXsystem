@@ -79,6 +79,7 @@
 - [WebSocket identity](websocket-identity.md) — authenticate upgrades from the session/device token; never trust a client-supplied userId handshake.
 - [Security probe handling](security-probe-handling.md) — use generic 404 dead ends with privacy-safe fingerprints; never create exploitable fake admin or secret surfaces.
 - [Sandbox environment synchronization](sandbox-environment-sync.md) — sync deployment variables additively; preserve existing workspace secrets and keep values out of public serialization.
+- [Sandbox subprocess credentials](sandbox-subprocess-credentials.md) — project processes must get only their own saved variables and safe runtime values, never the QIROX server environment.
 - [Pion dependency firewall](pion-package-firewall.md) — Previous crypto dependency blocks were resolved; check the current graph/build rather than assuming native SFU remains blocked.
 - [Public team profile policy](public-team-profile-policy.md) — Show only approved, verified staff identities; use a collective team card when public profile assets are unavailable.
 - [Partner service catalog](partner-service-catalog.md) — Keep service links additive and derive current service features separately from manually maintained partner features.

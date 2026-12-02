@@ -6,6 +6,7 @@ import { createProxyMiddleware, fixRequestBody } from "http-proxy-middleware";
 import { runSandboxAgent } from "./sandbox-agent";
 import { recordSandboxLog } from "./sandbox-runner";
 import { rewriteSandboxPreviewPath } from "./sandbox-preview-path";
+import { canAccessSandboxProject } from "./sandbox-access";
 
 const ENC_KEY_RAW = process.env.SANDBOX_ENC_KEY;
 if (!ENC_KEY_RAW) {
@@ -254,7 +255,6 @@ async function requireProjectAccess(req: Request, res: Response): Promise<{ user
   if (!projectId) { res.status(400).json({ error: "معرّف المشروع مطلوب" }); return null; }
   const project = await SandboxProjectModel.findById(projectId);
   if (!project) { res.status(404).json({ error: "المشروع غير موجود" }); return null; }
-  const isAdmin = ["admin", "manager", "cto"].includes(user.role);
   const isOwner = String(project.ownerId) === String(user._id || user.id);
   let isProjectDeveloper = false;
 
@@ -272,7 +272,7 @@ async function requireProjectAccess(req: Request, res: Response): Promise<{ user
     isProjectDeveloper = Boolean(membership || managedProject);
   }
 
-  if (!isOwner && !isAdmin && !isProjectDeveloper) {
+  if (!canAccessSandboxProject(user, project, isProjectDeveloper)) {
     res.status(403).json({ error: "غير مصرّح بالوصول لهذا المشروع" });
     return null;
   }
@@ -484,9 +484,22 @@ export function registerSandboxRoutes(app: Express, httpServer?: HttpServer): vo
     if (!user) return;
     try {
       const { SandboxProjectModel } = await import("./models");
-      const { ensureProjectDir } = await import("./sandbox-fs");
-      const { name, nameAr, description, template, runtime, tags } = req.body;
+      const { ensureProjectDir, writeFile: fsWrite } = await import("./sandbox-fs");
+      const { name, nameAr, description, template, runtime, tags, createGitHubRepo } = req.body;
       if (!name) return res.status(400).json({ error: "اسم المشروع مطلوب" });
+
+      let githubToken = "";
+      if (createGitHubRepo === true) {
+        const { getFlags, FeatureFlag } = await import("./infrastructure");
+        if (!getFlags().isEnabled(FeatureFlag.QIROX_BUILD_V1)) {
+          return res.status(404).json({ error: "ميزة ربط مستودع GitHub متوقفة حالياً." });
+        }
+        const { resolveGitHubToken } = await import("./github-repositories");
+        githubToken = await resolveGitHubToken(req);
+        if (!githubToken) {
+          return res.status(409).json({ error: "اربط حساب GitHub أولاً، أو ألغِ خيار إنشاء المستودع." });
+        }
+      }
 
       const tmpl = TEMPLATES[template || "blank"] || TEMPLATES.blank;
       const project = await SandboxProjectModel.create({
@@ -504,16 +517,76 @@ export function registerSandboxRoutes(app: Express, httpServer?: HttpServer): vo
       });
 
       const projectId = String(project._id);
-      ensureProjectDir(projectId);
+      const projectDir = ensureProjectDir(projectId);
 
-      const { writeFile: fsWrite } = await import("./sandbox-fs");
       for (const [filePath, content] of Object.entries(tmpl.files)) {
         fsWrite(projectId, filePath, content);
       }
+      fsWrite(projectId, ".gitignore", ".env\n.env.*\n*.pem\n*.key\nnode_modules/\ndist/\n.next/\n.qirox-home/\n.qirox-tmp/\n");
 
       await syncDiskToDb(projectId, project._id);
 
-      res.status(201).json({ id: projectId, ...project.toJSON() });
+      let githubError = "";
+      if (createGitHubRepo === true) {
+        try {
+          const { ensureGitHubRepository, githubRepositoryName } = await import("./github-repositories");
+          const { simpleGit } = await import("simple-git");
+          const repoName = githubRepositoryName(name, projectId);
+          const projectMarker = `[qirox-project:${projectId}]`;
+          const repository = await ensureGitHubRepository({
+            token: githubToken,
+            name: repoName,
+            description: `QIROX Build project ${String(name).slice(0, 120)} ${projectMarker}`,
+            visibility: "private",
+            expectedProjectMarker: projectMarker,
+            autoInit: false,
+            allowVisibilityUpdate: false,
+          });
+          if (!repository.created) {
+            throw new Error("يوجد مستودع مطابق مسبقاً؛ لم يتم استبدال محتواه.");
+          }
+
+          const branch = repository.defaultBranch || "main";
+          project.githubRepo = repository.htmlUrl;
+          project.githubBranch = branch;
+          project.githubProvisioningStatus = "initializing";
+          project.githubProvisioningError = "";
+          await project.save();
+
+          const git = simpleGit(projectDir);
+          await git.init();
+          await git.addConfig("user.name", "QIROX Build");
+          await git.addConfig("user.email", "qirox-build@users.noreply.github.com");
+          await git.add(".");
+          await git.commit("Initial QIROX Build workspace");
+          await git.branch(["-M", branch]);
+          await git.remote(["add", "origin", repository.htmlUrl]);
+
+          const authenticatedUrl = new URL(repository.htmlUrl);
+          authenticatedUrl.username = "x-access-token";
+          authenticatedUrl.password = githubToken;
+          await git.remote(["set-url", "origin", authenticatedUrl.toString()]);
+          try {
+            await git.push(["--set-upstream", "origin", branch]);
+          } finally {
+            await git.remote(["set-url", "origin", repository.htmlUrl]).catch(() => {});
+          }
+
+          project.githubProvisioningStatus = "ready";
+          project.githubProvisioningError = "";
+          await project.save();
+        } catch (error: any) {
+          const { sanitizeGitOperationError } = await import("./sandbox-git-ops");
+          githubError = sanitizeGitOperationError(error, githubToken);
+          if (project.githubRepo) {
+            project.githubProvisioningStatus = "failed";
+            project.githubProvisioningError = githubError;
+            await project.save().catch(() => {});
+          }
+        }
+      }
+
+      res.status(201).json({ id: projectId, ...project.toJSON(), githubError });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
@@ -767,11 +840,13 @@ export function registerSandboxRoutes(app: Express, httpServer?: HttpServer): vo
       const { getProjectDir } = await import("./sandbox-fs");
       const { SandboxEnvVarModel } = await import("./models");
       const { recordSandboxLog } = await import("./sandbox-runner");
-      const env: Record<string, string> = { ...(process.env as Record<string, string>), PORT: String(ctx.project.port || "") };
+      const projectEnv: Record<string, string> = {};
       const envDocs = await SandboxEnvVarModel.find({ projectId: ctx.project._id }).lean();
       for (const doc of envDocs as any[]) {
-        try { env[doc.key] = decrypt(doc.value, doc.iv); } catch {}
+        try { projectEnv[doc.key] = decrypt(doc.value, doc.iv); } catch {}
       }
+      const { createSandboxEnvironment } = await import("./sandbox-env");
+      const env = createSandboxEnvironment(String(ctx.project._id), projectEnv, { PORT: String(ctx.project.port || "") });
       const child = spawn("/bin/sh", ["-c", safeCommand], {
         cwd: getProjectDir(String(ctx.project._id)),
         env,
@@ -910,11 +985,12 @@ export function registerSandboxRoutes(app: Express, httpServer?: HttpServer): vo
       }
 
       const envDocs = await SandboxEnvVarModel.find({ projectId: ctx.project._id }).lean();
-      const envVars: Record<string, string> = {};
-      Object.entries(process.env).forEach(([k, v]) => { if (v !== undefined) envVars[k] = v; });
+      const projectEnv: Record<string, string> = {};
       for (const doc of envDocs as { key: string; value: string; iv: string }[]) {
-        try { envVars[doc.key] = decrypt(doc.value, doc.iv); } catch {}
+        try { projectEnv[doc.key] = decrypt(doc.value, doc.iv); } catch {}
       }
+      const { createSandboxEnvironment } = await import("./sandbox-env");
+      const envVars = createSandboxEnvironment(pid, projectEnv, { PORT: String(ctx.project.port || "") });
 
       recordSandboxLog(String(ctx.user._id), pid, "stdout", `Running build: ${safeBuildCmd}`);
 
@@ -1240,20 +1316,19 @@ ${JSON.stringify({
       }
 
       const envDocs = await SandboxEnvVarModel.find({ projectId: ctx.project._id }).lean();
-      const env: Record<string, string> = {};
-      Object.entries(process.env).forEach(([key, value]) => {
-        if (value !== undefined) env[key] = value;
-      });
+      const projectEnv: Record<string, string> = {};
       const secretValues: string[] = [];
       for (const doc of envDocs as { key: string; value: string; iv: string }[]) {
         try {
           const value = decrypt(doc.value, doc.iv);
-          env[doc.key] = value;
+          projectEnv[doc.key] = value;
           if (value.length >= 4) secretValues.push(value);
         } catch {
           // An unreadable optional variable must not prevent build diagnostics.
         }
       }
+      const { createSandboxEnvironment } = await import("./sandbox-env");
+      const env = createSandboxEnvironment(String(ctx.project._id), projectEnv, { PORT: String(ctx.project.port || "") });
 
       const result = await new Promise<{ success: boolean; output: string }>((resolve) => {
         const child = spawn("/bin/sh", ["-c", safeBuildCmd], {
@@ -1540,31 +1615,41 @@ ${activeMode === "edit" ? "المطلوب تعديل الكود الموجود �
     const ctx = await requireProjectAccess(req, res);
     if (!ctx) return;
     try {
-      const { repoUrl, branch } = req.body;
+      const { repoUrl, branch, replaceExisting } = req.body;
       if (!repoUrl) return res.status(400).json({ error: "رابط المستودع مطلوب" });
 
       const { simpleGit } = await import("simple-git");
-      const { ensureProjectDir, deleteProjectDir } = await import("./sandbox-fs");
+      const { ensureProjectDir, getProjectDir, listTree } = await import("./sandbox-fs");
+      const { getGitHubCloneUrls, normalizeGitBranch, projectHasVisibleFiles, replaceDirectoryFromClone } = await import("./sandbox-git-ops");
       const { SandboxProjectModel } = await import("./models");
       const pid = String(ctx.project._id);
 
-      deleteProjectDir(pid);
-      const dir = ensureProjectDir(pid);
-
-      const git = simpleGit();
-      await git.clone(repoUrl, dir, ["--branch", branch || "main", "--depth", "1"]);
+      if (projectHasVisibleFiles(listTree(pid, "", 20)) && replaceExisting !== true) {
+        return res.status(409).json({ error: "استيراد هذا المستودع سيستبدل ملفات مساحة العمل. أكد الاستبدال أولاً." });
+      }
+      ensureProjectDir(pid);
+      const dir = getProjectDir(pid);
+      const urls = getGitHubCloneUrls(repoUrl);
+      const selectedBranch = normalizeGitBranch(branch);
+      await replaceDirectoryFromClone(
+        dir,
+        async (temporaryPath) => simpleGit().clone(urls.cloneUrl, temporaryPath, ["--branch", selectedBranch, "--depth", "1"]),
+        async () => {
+          await syncDiskToDb(pid, ctx.project._id);
+          await inferProjectCommands(pid, ctx.project._id);
+        },
+        async () => syncDiskToDb(pid, ctx.project._id),
+      );
 
       await SandboxProjectModel.findByIdAndUpdate(ctx.project._id, {
-        githubRepo: repoUrl,
-        githubBranch: branch || "main",
+        githubRepo: urls.publicUrl,
+        githubBranch: selectedBranch,
       });
-
-      await syncDiskToDb(pid, ctx.project._id);
-      await inferProjectCommands(pid, ctx.project._id);
 
       res.json({ success: true });
     } catch (err: any) {
-      res.status(500).json({ error: err.message });
+      const { sanitizeGitOperationError } = await import("./sandbox-git-ops");
+      res.status((err as any)?.status || 500).json({ error: sanitizeGitOperationError(err) });
     }
   });
 
@@ -1572,48 +1657,48 @@ ${activeMode === "edit" ? "المطلوب تعديل الكود الموجود �
     const ctx = await requireProjectAccess(req, res);
     if (!ctx) return;
     try {
-      const { repoUrl, branch, pat } = req.body;
+      const { repoUrl, branch, pat, replaceExisting } = req.body;
       if (!repoUrl) return res.status(400).json({ error: "رابط المستودع مطلوب" });
 
       const { simpleGit } = await import("simple-git");
-      const { ensureProjectDir, deleteProjectDir } = await import("./sandbox-fs");
+      const { ensureProjectDir, getProjectDir, listTree } = await import("./sandbox-fs");
+      const { getGitHubCloneUrls, normalizeGitBranch, projectHasVisibleFiles, replaceDirectoryFromClone, sanitizeGitOperationError } = await import("./sandbox-git-ops");
       const { SandboxProjectModel } = await import("./models");
       const pid = String(ctx.project._id);
 
-      let cloneUrl = repoUrl;
-      if (pat) {
-        try {
-          const url = new URL(repoUrl);
-          url.username = pat;
-          url.password = "x-oauth-basic";
-          cloneUrl = url.toString();
-        } catch {
-          return res.status(400).json({ error: "رابط المستودع غير صالح" });
-        }
+      if (projectHasVisibleFiles(listTree(pid, "", 20)) && replaceExisting !== true) {
+        return res.status(409).json({ error: "استيراد هذا المستودع سيستبدل ملفات مساحة العمل. أكد الاستبدال أولاً." });
       }
-
-      deleteProjectDir(pid);
-      const dir = ensureProjectDir(pid);
-
-      const git = simpleGit();
-      await git.clone(cloneUrl, dir, ["--branch", branch || "main", "--depth", "1"]);
-
-      if (pat) {
-        const localGit = simpleGit(dir);
-        await localGit.remote(["set-url", "origin", repoUrl]);
-      }
+      ensureProjectDir(pid);
+      const dir = getProjectDir(pid);
+      const urls = getGitHubCloneUrls(repoUrl, String(pat || ""));
+      const selectedBranch = normalizeGitBranch(branch);
+      await replaceDirectoryFromClone(
+        dir,
+        async (temporaryPath) => {
+          const temporaryGit = simpleGit();
+          await temporaryGit.clone(urls.cloneUrl, temporaryPath, ["--branch", selectedBranch, "--depth", "1"]);
+          if (pat) {
+            const localGit = simpleGit(temporaryPath);
+            await localGit.remote(["set-url", "origin", urls.publicUrl]);
+          }
+        },
+        async () => {
+          await syncDiskToDb(pid, ctx.project._id);
+          await inferProjectCommands(pid, ctx.project._id);
+        },
+        async () => syncDiskToDb(pid, ctx.project._id),
+      );
 
       await SandboxProjectModel.findByIdAndUpdate(ctx.project._id, {
-        githubRepo: repoUrl,
-        githubBranch: branch || "main",
+        githubRepo: urls.publicUrl,
+        githubBranch: selectedBranch,
       });
-
-      await syncDiskToDb(pid, ctx.project._id);
-      await inferProjectCommands(pid, ctx.project._id);
 
       res.json({ success: true });
     } catch (err: any) {
-      res.status(500).json({ error: err.message });
+      const { sanitizeGitOperationError } = await import("./sandbox-git-ops");
+      res.status((err as any)?.status || 500).json({ error: sanitizeGitOperationError(err, String(req.body?.pat || "")) });
     }
   });
 

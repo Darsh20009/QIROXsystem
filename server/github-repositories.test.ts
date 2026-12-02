@@ -38,6 +38,29 @@ test("custom names never adopt or modify an unrelated existing repository", asyn
   } finally { globalThis.fetch = originalFetch; }
 });
 
+test("QIROX provisioning refuses to change visibility on an existing repository", async () => {
+  const originalFetch = globalThis.fetch;
+  const methods: string[] = [];
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    methods.push(init?.method || "GET");
+    if (url.endsWith("/user")) return jsonResponse({ login: "qirox" });
+    return jsonResponse({ name: "app", description: "QIROX [qirox-project:own-id]", private: false });
+  };
+  try {
+    await assert.rejects(() => ensureGitHubRepository({
+      token: "test-token",
+      name: "app",
+      visibility: "private",
+      expectedProjectMarker: "[qirox-project:own-id]",
+      allowVisibilityUpdate: false,
+    }), { status: 409 });
+    assert.deepEqual(methods, ["GET", "GET"]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("custom creation uses the exact name and retries adopt only their own repository", async () => {
   const originalFetch = globalThis.fetch;
   const description = "QIROX project: Cafe [qirox-project:own-id]";
@@ -67,6 +90,7 @@ test("repository names are stable, ASCII-only, bounded, and use an Arabic fallba
   assert.equal(githubRepositoryName("Client Portal", id), "client-portal-4455667788");
   assert.equal(githubRepositoryName("بوابة العميل", id), "qirox-project-4455667788");
   assert.equal(githubRepositoryName("Client Portal", id), githubRepositoryName("Client Portal", id));
+  assert.notEqual(githubRepositoryName("Client Portal", id), githubRepositoryName("Client Portal", "66d0ff001122334455667799"));
   assert.match(githubRepositoryName("A".repeat(180), id), /^[a-z0-9-]{1,100}$/);
 });
 
@@ -145,6 +169,44 @@ test("new repositories preserve the requested visibility and return persistence 
         visibility: "public",
       },
     );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("new QIROX repositories can stay empty until the authorized workspace push", async () => {
+  const originalFetch = globalThis.fetch;
+  let createBody: any;
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    if (url.endsWith("/user")) return jsonResponse({ login: "qirox" });
+    if (init?.method === "POST") {
+      createBody = JSON.parse(String(init.body));
+      return jsonResponse({
+        id: 457,
+        name: createBody.name,
+        full_name: `qirox/${createBody.name}`,
+        html_url: `https://github.com/qirox/${createBody.name}`,
+        private: createBody.private,
+        default_branch: "main",
+        owner: { login: "qirox" },
+      }, 201);
+    }
+    return jsonResponse({ message: "Not Found" }, 404);
+  };
+  try {
+    const repository = await ensureGitHubRepository({
+      token: "test-token",
+      name: "qirox-app",
+      description: "QIROX app [qirox-project:workspace-id]",
+      visibility: "private",
+      expectedProjectMarker: "[qirox-project:workspace-id]",
+      autoInit: false,
+    });
+    assert.equal(createBody.private, true);
+    assert.equal(createBody.auto_init, false);
+    assert.equal(repository.created, true);
+    assert.equal(repository.defaultBranch, "main");
   } finally {
     globalThis.fetch = originalFetch;
   }

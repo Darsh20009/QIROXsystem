@@ -11,9 +11,11 @@ import { getExternalAIModel, getOpenAIClient, hasExternalAI } from "./lib/openai
 import { DeploymentProjectModel, DeploymentRunModel } from "./models";
 import {
   deleteManagedService,
+  assertProviderReady,
   getCapacitySnapshot,
   getDeploymentProvidersConfig,
   getManagedDeployment,
+  isRealDeployment,
   isDeploymentProvider,
   stopManagedService,
   triggerManagedDeployment,
@@ -345,24 +347,10 @@ function getVercelFramework(framework: string): string | undefined {
 ══════════════════════════════════════════════════════════════ */
 
 function buildLogs(framework: string, projectName: string, branch: string, commitSha: string) {
-  const sha = (commitSha || "a1b2c3d").slice(0, 7);
   return [
-    { level: "info",    message: `==> [محاكاة] النشر الحقيقي يتطلب VERCEL_TOKEN`, delay: 0 },
-    { level: "info",    message: `==> الاستنساخ: ${projectName} (${branch})`, delay: 300 },
-    { level: "info",    message: `==> commit: ${sha}`, delay: 600 },
-    { level: "info",    message: `==> الإطار المكتشف: ${framework}`, delay: 1000 },
-    { level: "cmd",     message: `$ npm install --legacy-peer-deps`, delay: 1200 },
-    { level: "stdout",  message: `  added 847 packages in 12.4s`, delay: 2800 },
-    { level: "cmd",     message: `$ npm run build`, delay: 3200 },
-    { level: "stdout",  message: `  vite v5.2.0 building for production...`, delay: 3600 },
-    { level: "stdout",  message: `  ✓ 1,284 modules transformed.`, delay: 5200 },
-    { level: "stdout",  message: `  dist/index.html                  1.23 kB`, delay: 5400 },
-    { level: "stdout",  message: `  dist/assets/index.js          312.45 kB`, delay: 5500 },
-    { level: "info",    message: `==> البناء نجح في 5.8ث`, delay: 5800 },
-    { level: "info",    message: `==> رفع الملفات...`, delay: 6200 },
-    { level: "info",    message: `==> التحقق من الصحة... HTTP 200 OK`, delay: 7800 },
-    { level: "success", message: `==> ✅ [محاكاة] تم النشر بنجاح`, delay: 8400 },
-    { level: "success", message: `==> الرابط: https://${slugify(projectName)}.${BASE_DOMAIN}`, delay: 8600 },
+    { level: "info", message: "==> محاكاة فقط: لم يتم الاتصال بمزود نشر خارجي.", delay: 0 },
+    { level: "info", message: `==> المشروع: ${projectName} (${branch || "main"}) — الإطار: ${framework}.`, delay: 300 },
+    { level: "success", message: "==> انتهت المحاكاة. لم تُرفع ملفات ولم يُنشأ رابط عام.", delay: 700 },
   ];
 }
 
@@ -371,7 +359,11 @@ async function simulateDeploy(run: any, project: any): Promise<void> {
   run.status = "building";
   run.startedAt = new Date();
   await run.save();
-  await DeploymentProjectModel.findByIdAndUpdate(project._id, { status: "building" });
+  await DeploymentProjectModel.findByIdAndUpdate(project._id, {
+    status: "building",
+    domain: "",
+    isSimulated: true,
+  });
 
   let elapsed = 0;
   for (const log of logs) {
@@ -379,10 +371,6 @@ async function simulateDeploy(run: any, project: any): Promise<void> {
     if (wait > 0) await new Promise(r => setTimeout(r, wait));
     elapsed = log.delay;
     run.logs.push({ time: new Date(), level: log.level, message: log.message });
-    if (log.level === "success" && log.message.includes("تم النشر")) {
-      run.status = "deploying";
-      await DeploymentProjectModel.findByIdAndUpdate(project._id, { status: "deploying" });
-    }
     await run.save();
   }
 
@@ -391,18 +379,12 @@ async function simulateDeploy(run: any, project: any): Promise<void> {
   run.buildDuration = Math.round((Date.now() - run.startedAt.getTime()) / 1000);
   await run.save();
 
-  const updatedProject = await DeploymentProjectModel.findByIdAndUpdate(project._id, {
-    status: "live",
-    lastDeployAt: new Date(),
-    $inc: { deployCount: 1 },
-    domain: `${project.slug}.${BASE_DOMAIN}`,
+  await DeploymentProjectModel.findByIdAndUpdate(project._id, {
+    status: "idle",
+    providerStatus: "simulation_complete",
+    domain: "",
     isSimulated: true,
-  }, { new: true }).lean();
-
-  if (updatedProject) {
-    const html = generateDeployPage(updatedProject);
-    saveDeployPage(project.slug, html);
-  }
+  });
 }
 
 /* ══════════════════════════════════════════════════════════════
@@ -613,11 +595,14 @@ export function registerDeploymentCloudRoutes(app: Express) {
 
       const selectedProvider: DeploymentProvider = provider || defaultDeploymentProvider();
       if (!isDeploymentProvider(selectedProvider)) return res.status(400).json({ message: "مزود النشر غير صالح" });
+      try {
+        assertProviderReady(selectedProvider);
+      } catch (providerError: any) {
+        return res.status(409).json({ message: providerError.message });
+      }
       const domain = selectedProvider === "vercel"
         ? `${slug}.vercel.app`
-        : selectedProvider === "simulation"
-          ? `${slug}.${BASE_DOMAIN}`
-          : "";
+        : "";
 
       const project = await DeploymentProjectModel.create({
         name, description, githubOwner, githubRepo,
@@ -658,6 +643,9 @@ export function registerDeploymentCloudRoutes(app: Express) {
       const existing = await DeploymentProjectModel.findById(req.params.id);
       if (!existing) return res.status(404).json({ message: "المشروع غير موجود" });
       if (!canManageDeployment(user, existing)) return res.status(403).json({ message: "لا تملك صلاحية تعديل هذا المشروع" });
+      if (req.body?.customDomain !== undefined && !isRealDeployment(existing)) {
+        return res.status(409).json({ message: "لا يمكن ربط نطاق عام بوضع المحاكاة." });
+      }
       const { name, description, githubBranch, buildCommand,
               startCommand, outputDir, nodeVersion, envVars, autoDeploy, plan, region, customDomain, logoUrl, documentation, capacityLimitGb } = req.body;
       const safeLogoUrl = logoUrl === undefined ? undefined : sanitizeLogoUrl(logoUrl);
@@ -731,6 +719,11 @@ export function registerDeploymentCloudRoutes(app: Express) {
       }
       const provider = (project.provider || defaultDeploymentProvider()) as DeploymentProvider;
       if (!isDeploymentProvider(provider)) return res.status(400).json({ message: "مزود النشر غير صالح" });
+      try {
+        assertProviderReady(provider);
+      } catch (providerError: any) {
+        return res.status(409).json({ message: providerError.message });
+      }
       if (provider === "railway" || provider === "render") {
         const capacity = getCapacitySnapshot(provider);
         await DeploymentProjectModel.findByIdAndUpdate(project._id, {
@@ -772,12 +765,17 @@ export function registerDeploymentCloudRoutes(app: Express) {
       });
 
       await auditDeploymentAction(req, user, "trigger_deployment", project, { runId: String(run._id), provider });
-      res.json({ runId: run._id, message: "بدأ النشر", mode: provider });
+      res.json({
+        runId: run._id,
+        message: provider === "simulation" ? "بدأت محاكاة فقط؛ لم يتم النشر خارجياً." : "بدأ النشر عبر المزود المحدد.",
+        mode: provider,
+        isSimulated: provider === "simulation",
+      });
 
       // Choose deployment method
       const deployFn = provider === "railway" || provider === "render"
         ? deployViaManagedProvider
-        : provider === "vercel" && VERCEL_TOKEN
+        : provider === "vercel"
           ? deployViaVercel
           : simulateDeploy;
       deployFn(run, project).catch(async (err) => {
@@ -1412,6 +1410,7 @@ export function registerSubdomainMiddleware(app: Express): void {
           <style>*{margin:0;padding:0;box-sizing:border-box}body{background:#0a0a0f;color:#fff;font-family:system-ui;min-height:100vh;display:flex;align-items:center;justify-content:center;text-align:center}h1{font-size:48px;font-weight:900;margin-bottom:12px;opacity:.2}p{color:rgba(255,255,255,.4);margin-bottom:32px}a{color:#6366f1;text-decoration:none;font-weight:700}</style>
           </head><body><div><h1>404</h1><p>المشروع "${slug}" غير موجود على Qirox Cloud</p><a href="https://qiroxstudio.online">العودة للرئيسية</a></div></body></html>`);
       }
+      if (!isRealDeployment(project)) return next();
 
       const deployDir = path.join(os.tmpdir(), "qirox-deployments", slug);
       const indexFile = path.join(deployDir, "index.html");

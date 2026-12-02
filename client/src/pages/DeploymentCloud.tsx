@@ -912,7 +912,7 @@ function ProjectCard({ project, onClick }: { project: any; onClick: () => void }
           <p className="text-[11px] text-gray-400 dark:text-white/35 truncate mb-2.5">{project.description || `${project.githubOwner}/${project.githubRepo}`}</p>
           <div className="flex flex-wrap items-center gap-2">
             <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${STATUS_COLORS[project.status] || STATUS_COLORS.idle}`}>
-              {STATUS_LABELS[project.status] || project.status}
+              {project.isSimulated || project.provider === "simulation" ? "محاكاة فقط — غير منشور" : (STATUS_LABELS[project.status] || project.status)}
             </span>
             <span className="text-[10px] text-gray-400 dark:text-white/25 flex items-center gap-1">
               <GitBranch size={8} />{project.githubBranch}
@@ -930,7 +930,7 @@ function ProjectCard({ project, onClick }: { project: any; onClick: () => void }
         </div>
         <ChevronLeft size={15} className="text-gray-400 dark:text-white/20 group-hover:text-gray-600 dark:group-hover:text-white/50 transition-colors shrink-0 mt-1" />
       </div>
-      {project.domain && project.status === "live" && (
+      {project.domain && project.status === "live" && !project.isSimulated && project.provider !== "simulation" && (
         <div className="mt-3 pt-3 border-t border-black/5 dark:border-white/[0.05] flex items-center gap-2">
           <Globe size={10} className="text-emerald-400 shrink-0" />
           <a href={`https://${project.domain}`} target="_blank" rel="noopener noreferrer"
@@ -1135,7 +1135,7 @@ function ProjectDetail({ project, onBack }: { project: any; onBack: () => void }
               <h2 className="text-lg font-black text-gray-900 dark:text-white">{currentProject.name}</h2>
               <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border ${STATUS_COLORS[currentProject.status] || STATUS_COLORS.idle}`}>
                 {isDeploying && <Loader2 size={10} className="inline mr-1 animate-spin" />}
-                {STATUS_LABELS[currentProject.status] || currentProject.status}
+                {currentProject.isSimulated || currentProject.provider === "simulation" ? "محاكاة فقط — غير منشور" : (STATUS_LABELS[currentProject.status] || currentProject.status)}
               </span>
             </div>
             <div className="flex flex-wrap items-center gap-3 text-xs text-gray-400 dark:text-white/35">
@@ -1150,7 +1150,7 @@ function ProjectDetail({ project, onBack }: { project: any; onBack: () => void }
               className="flex items-center gap-1.5 text-xs text-gray-400 dark:text-white/40 hover:text-gray-900 dark:hover:text-white bg-black/[0.04] dark:bg-white/[0.04] hover:bg-black/[0.08] dark:hover:bg-white/[0.08] border border-black/[0.07] dark:border-white/[0.07] px-3 py-2 rounded-xl transition-all">
               <Github size={12} /> GitHub
             </a>
-            {currentProject.status === "live" && currentProject.domain && (
+            {currentProject.status === "live" && currentProject.domain && !currentProject.isSimulated && currentProject.provider !== "simulation" && (
               <a href={`https://${currentProject.domain}`} target="_blank" rel="noopener noreferrer"
                 className="flex items-center gap-1.5 text-xs text-emerald-400 hover:text-emerald-300 bg-emerald-500/10 hover:bg-emerald-500/15 border border-emerald-500/20 px-3 py-2 rounded-xl transition-all">
                 <ExternalLink size={12} /> فتح الموقع
@@ -1167,7 +1167,7 @@ function ProjectDetail({ project, onBack }: { project: any; onBack: () => void }
                   className="flex items-center gap-1.5 text-xs text-gray-500 dark:text-white/50 hover:text-gray-900 dark:hover:text-white bg-black/[0.04] dark:bg-white/[0.04] border border-black/[0.07] dark:border-white/[0.07] px-3 py-2 rounded-xl transition-all">
                   <RefreshCw size={12} className={refreshMutation.isPending ? "animate-spin" : ""} /> تحديث
                 </button>
-                {currentProject.status === "live" && currentProject.provider !== "simulation" && (
+                {currentProject.status === "live" && !currentProject.isSimulated && currentProject.provider !== "simulation" && (
                   <button onClick={() => stopMutation.mutate()} disabled={stopMutation.isPending}
                     className="flex items-center gap-1.5 text-xs text-amber-500 bg-amber-500/10 hover:bg-amber-500/15 border border-amber-500/20 px-3 py-2 rounded-xl transition-all">
                     {stopMutation.isPending ? <Loader2 size={12} className="animate-spin" /> : <Square size={12} />} إيقاف
@@ -1177,13 +1177,15 @@ function ProjectDetail({ project, onBack }: { project: any; onBack: () => void }
                   disabled={deployMutation.isPending || retryMutation.isPending}
                   className="flex items-center gap-1.5 text-xs text-white bg-violet-600 hover:bg-violet-500 disabled:opacity-50 px-3 py-2 rounded-xl transition-all font-semibold">
                   {deployMutation.isPending || retryMutation.isPending ? <Loader2 size={12} className="animate-spin" /> : currentProject.status === "failed" ? <RotateCcw size={12} /> : <Rocket size={12} />}
-                  {currentProject.status === "failed" ? "إعادة المحاولة" : "نشر الآن"}
+                  {currentProject.provider === "simulation" || currentProject.isSimulated
+                    ? "تشغيل محاكاة فقط"
+                    : currentProject.status === "failed" ? "إعادة المحاولة" : "نشر الآن"}
                 </button>
               </>
             )}
           </div>
         </div>
-        {currentProject.domain && (
+        {currentProject.domain && !currentProject.isSimulated && currentProject.provider !== "simulation" && (
           <div className="mt-4 flex items-center gap-2 p-3 bg-violet-500/10 border border-violet-500/20 rounded-xl">
             <Globe size={12} className="text-violet-400 shrink-0" />
             <span className="text-sm text-violet-300 font-mono flex-1">{currentProject.domain}</span>
