@@ -15,8 +15,13 @@ import {
   getCapacitySnapshot,
   getDeploymentProvidersConfig,
   getManagedDeployment,
+  isHealthyDeploymentHttpStatus,
   isRealDeployment,
   isDeploymentProvider,
+  listManagedRollbackCandidates,
+  normalizeProviderHealthUrl,
+  normalizeVercelRollbackCandidates,
+  rollbackManagedDeployment,
   stopManagedService,
   triggerManagedDeployment,
   type DeploymentProvider,
@@ -203,9 +208,74 @@ async function vercelFetch(path: string, method = "GET", body?: any) {
   });
   if (!res.ok) {
     const errText = await res.text();
-    throw new Error(`Vercel API ${res.status}: ${errText}`);
+    const safeSummary = errText
+      .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, "Bearer [redacted]")
+      .replace(/[A-Za-z0-9_-]{28,}/g, "[redacted]")
+      .slice(0, 220);
+    throw new Error(`Vercel API ${res.status}${safeSummary ? `: ${safeSummary}` : ""}`);
   }
   return res.json();
+}
+
+async function listVercelRollbackCandidates(project: any) {
+  if (!project.vercelProjectId) throw new Error("لا يوجد معرف مشروع Vercel لعرض الإصدارات السابقة.");
+  const query = new URLSearchParams({
+    projectId: String(project.vercelProjectId),
+    target: "production",
+    limit: "30",
+  });
+  const result = await vercelFetch(`/v6/deployments?${query.toString()}`);
+  return normalizeVercelRollbackCandidates(result?.deployments || []);
+}
+
+async function rollbackVercelDeployment(project: any, deploymentId: string) {
+  if (!project.vercelProjectId) throw new Error("لا يوجد معرف مشروع Vercel للاستعادة.");
+  const query = new URLSearchParams({ description: "QIROX rollback after failed deployment" });
+  return vercelFetch(
+    `/v1/projects/${encodeURIComponent(String(project.vercelProjectId))}/rollback/${encodeURIComponent(deploymentId)}?${query.toString()}`,
+    "POST",
+  );
+}
+
+async function checkDeploymentHealth(provider: DeploymentProvider, value: unknown) {
+  const url = normalizeProviderHealthUrl(provider, value);
+  if (!url) {
+    return { ok: false, status: null, attempts: 0, reason: "رابط مزود النشر غير صالح للفحص الآمن." };
+  }
+  let lastStatus: number | null = null;
+  let lastReason = "لم يصل رد من الموقع.";
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 8000);
+    try {
+      const response = await fetch(url, {
+        method: "GET",
+        redirect: "manual",
+        headers: { Range: "bytes=0-0", "User-Agent": "QIROX-Deployment-Health-Check/1.0" },
+        signal: controller.signal,
+      });
+      lastStatus = response.status;
+      await response.body?.cancel().catch(() => {});
+      if (isHealthyDeploymentHttpStatus(response.status)) {
+        return { ok: true, status: response.status, attempts: attempt, reason: `استجابة HTTP ${response.status}` };
+      }
+      lastReason = `استجابة HTTP ${response.status}`;
+    } catch (error: any) {
+      lastReason = error?.name === "AbortError" ? "انتهت مهلة الاتصال." : "تعذر الاتصال بالموقع.";
+    } finally {
+      clearTimeout(timeout);
+    }
+    if (attempt < 3) await new Promise(resolve => setTimeout(resolve, 1000));
+  }
+  return { ok: false, status: lastStatus, attempts: 3, reason: lastReason };
+}
+
+function addHealthCheckLog(run: any, result: any, context: string) {
+  run.logs.push({
+    time: new Date(),
+    level: result.ok ? "success" : "error",
+    message: `==> فحص الموقع ${context}: ${result.ok ? "نجح" : "لم ينجح"}؛ HTTP ${result.status ?? "لا يوجد"}؛ ${result.reason}؛ ${result.attempts} محاولة.`,
+  });
 }
 
 async function deployViaVercel(run: any, project: any): Promise<void> {
@@ -286,6 +356,14 @@ async function deployViaVercel(run: any, project: any): Promise<void> {
 
         if (state === "READY" || state === "ready") {
           finalUrl = status.url ? `https://${status.url}` : `https://${project.slug}.vercel.app`;
+          const health = await checkDeploymentHealth("vercel", finalUrl);
+          addHealthCheckLog(run, health, "بعد النشر");
+          await run.save();
+          if (!health.ok) {
+            const error: any = new Error(`فشل فحص الموقع بعد النشر: ${health.reason}`);
+            error.code = "health_check_failed";
+            throw error;
+          }
           run.logs.push({ time: new Date(), level: "success", message: `==> ✅ النشر نجح!` });
           run.logs.push({ time: new Date(), level: "success", message: `==> الرابط: ${finalUrl}` });
           run.status = "success";
@@ -324,7 +402,11 @@ async function deployViaVercel(run: any, project: any): Promise<void> {
     run.buildDuration = Math.round((Date.now() - (run.startedAt?.getTime() || Date.now())) / 1000);
     run.logs.push({ time: new Date(), level: "error", message: `==> ❌ فشل النشر: ${err.message}` });
     await run.save();
-    await DeploymentProjectModel.findByIdAndUpdate(project._id, { status: "failed" });
+    await DeploymentProjectModel.findByIdAndUpdate(project._id, {
+      status: "failed",
+      providerStatus: err?.code === "health_check_failed" ? "health_check_failed" : "failed",
+      providerLastCheckedAt: new Date(),
+    });
   }
 }
 
@@ -447,6 +529,14 @@ async function deployViaManagedProvider(run: any, project: any): Promise<void> {
       }
 
       if (remote.status === "success") {
+        const health = await checkDeploymentHealth(provider, remote.domain);
+        addHealthCheckLog(run, health, "بعد النشر");
+        await run.save();
+        if (!health.ok) {
+          const error: any = new Error(`فشل فحص الموقع بعد النشر: ${health.reason}`);
+          error.code = "health_check_failed";
+          throw error;
+        }
         run.status = "success";
         run.completedAt = new Date();
         run.buildDuration = Math.round((Date.now() - run.startedAt.getTime()) / 1000);
@@ -487,10 +577,116 @@ async function deployViaManagedProvider(run: any, project: any): Promise<void> {
     await run.save();
     await DeploymentProjectModel.findByIdAndUpdate(project._id, {
       status: "failed",
-      providerStatus: "failed",
+      providerStatus: err?.code === "health_check_failed" ? "health_check_failed" : "failed",
       providerLastCheckedAt: new Date(),
     });
     await notifyDeploymentFailure(project, run, run.error);
+  }
+}
+
+async function monitorManagedRollback(runId: string, projectId: string, provider: DeploymentProvider) {
+  const startedAt = Date.now();
+  let previousStatus = "";
+  while (Date.now() - startedAt < 300_000) {
+    await new Promise(resolve => setTimeout(resolve, 5000));
+    const [run, project] = await Promise.all([
+      DeploymentRunModel.findById(runId),
+      DeploymentProjectModel.findById(projectId),
+    ]);
+    if (!run || !project || run.status !== "deploying") return;
+
+    try {
+      const remote = await getManagedDeployment(provider, project);
+      const remoteStatus = String(remote?.status || "building");
+      run.providerDeploymentId = String(project.providerDeploymentId || run.providerDeploymentId || "");
+      if (remoteStatus !== previousStatus && remote?.providerStatus) {
+        run.logs.push({
+          time: new Date(),
+          level: remoteStatus === "failed" ? "error" : "info",
+          message: `==> حالة الاستعادة لدى ${provider}: ${String(remote.providerStatus).slice(0, 120)}`,
+        });
+        previousStatus = remoteStatus;
+      }
+
+      if (remoteStatus === "success") {
+        const health = await checkDeploymentHealth(provider, remote.domain || project.domain);
+        addHealthCheckLog(run, health, "بعد الاستعادة");
+        if (!health.ok) {
+          run.status = "failed";
+          run.error = `فشل فحص الموقع بعد الاستعادة: ${health.reason}`;
+          run.completedAt = new Date();
+          await run.save();
+          await DeploymentProjectModel.findByIdAndUpdate(projectId, {
+            status: "failed",
+            providerStatus: "health_check_failed",
+            providerLastCheckedAt: new Date(),
+          });
+          return;
+        }
+        run.status = "success";
+        run.completedAt = new Date();
+        run.buildDuration = Math.round((Date.now() - (run.startedAt?.getTime() || startedAt)) / 1000);
+        run.logs.push({ time: new Date(), level: "success", message: "==> تأكد أن الإصدار المستعاد أصبح جاهزاً." });
+        await run.save();
+        await DeploymentProjectModel.findByIdAndUpdate(projectId, {
+          status: "live",
+          providerStatus: remote.providerStatus || "live",
+          providerLastCheckedAt: new Date(),
+          ...(remote.domain ? { domain: remote.domain } : {}),
+          lastDeployAt: new Date(),
+          $inc: { deployCount: 1 },
+        });
+        return;
+      }
+
+      if (remoteStatus === "failed" || remoteStatus === "suspended") {
+        run.status = "failed";
+        run.error = `أبلغ ${provider} بالحالة: ${remote.providerStatus || remoteStatus}`;
+        run.completedAt = new Date();
+        run.logs.push({ time: new Date(), level: "error", message: `==> ${run.error}` });
+        await run.save();
+        await DeploymentProjectModel.findByIdAndUpdate(projectId, {
+          status: "failed",
+          providerStatus: remote.providerStatus || remoteStatus,
+          providerLastCheckedAt: new Date(),
+        });
+        return;
+      }
+
+      await DeploymentProjectModel.findByIdAndUpdate(projectId, {
+        status: "deploying",
+        providerStatus: remote.providerStatus || remoteStatus,
+        providerLastCheckedAt: new Date(),
+        ...(remote.domain ? { domain: remote.domain } : {}),
+      });
+      await run.save();
+    } catch (error: any) {
+      run.logs.push({
+        time: new Date(),
+        level: "warn",
+        message: `تعذر التحقق من حالة الاستعادة لدى ${provider}: ${String(error?.message || error).slice(0, 180)}`,
+      });
+      await run.save();
+    }
+  }
+
+  const [run, project] = await Promise.all([
+    DeploymentRunModel.findById(runId),
+    DeploymentProjectModel.findById(projectId),
+  ]);
+  if (run?.status === "deploying") {
+    run.status = "failed";
+    run.error = "انتهت مهلة التحقق من الاستعادة؛ تحقق من حالة المزود قبل إعادة المحاولة.";
+    run.completedAt = new Date();
+    run.logs.push({ time: new Date(), level: "error", message: `==> ${run.error}` });
+    await run.save();
+    if (project) {
+      await DeploymentProjectModel.findByIdAndUpdate(projectId, {
+        status: "failed",
+        providerStatus: "rollback_check_timeout",
+        providerLastCheckedAt: new Date(),
+      });
+    }
   }
 }
 
@@ -805,6 +1001,136 @@ export function registerDeploymentCloudRoutes(app: Express) {
         .sort({ createdAt: -1 }).limit(20).lean();
       res.json(runs);
     } catch (e: any) { res.status(500).json({ message: e.message }); }
+  });
+
+  // ── List verified provider versions available for rollback ────────────────
+  app.get("/api/deploy/projects/:id/rollback-candidates", async (req: Request, res: Response) => {
+    try {
+      const user = (req as any).user;
+      if (!user) return res.status(401).json({ message: "يجب تسجيل الدخول" });
+      if (!DEPLOYMENT_MANAGEMENT_ROLES.includes(user.role)) return res.status(403).json({ message: "دورك لا يملك صلاحية الوصول إلى النشر السحابي" });
+      const project = await DeploymentProjectModel.findById(req.params.id).lean() as any;
+      if (!project) return res.status(404).json({ message: "المشروع غير موجود" });
+      if (!canManageDeployment(user, project) && String(project.ownerId) !== String(user._id)) {
+        return res.status(403).json({ message: "لا تملك صلاحية الوصول إلى إصدارات هذا المشروع" });
+      }
+      if (!isRealDeployment(project)) return res.status(409).json({ message: "لا تتوفر استعادة في وضع المحاكاة." });
+      if (project.status !== "failed") return res.status(409).json({ message: "تظهر الإصدارات السابقة بعد فشل نشر حقيقي فقط." });
+      const provider = (project.provider || defaultDeploymentProvider()) as DeploymentProvider;
+      assertProviderReady(provider);
+      const candidates = provider === "vercel"
+        ? await listVercelRollbackCandidates(project)
+        : await listManagedRollbackCandidates(provider, project);
+      res.json({ provider, candidates });
+    } catch (e: any) {
+      res.status(502).json({ message: `تعذر تحميل الإصدارات السابقة: ${e.message}` });
+    }
+  });
+
+  // ── Explicitly confirmed rollback after a failed real deployment ──────────
+  app.post("/api/deploy/projects/:id/rollback", async (req: Request, res: Response) => {
+    let run: any = null;
+    try {
+      const user = (req as any).user;
+      if (!user) return res.status(401).json({ message: "يجب تسجيل الدخول" });
+      const project = await DeploymentProjectModel.findById(req.params.id);
+      if (!project) return res.status(404).json({ message: "المشروع غير موجود" });
+      if (!canManageDeployment(user, project)) return res.status(403).json({ message: "لا تملك صلاحية استعادة هذا المشروع" });
+      if (!isRealDeployment(project)) return res.status(409).json({ message: "لا يمكن استعادة إصدار في وضع المحاكاة." });
+      if (req.body?.confirm !== true) return res.status(400).json({ message: "تأكيد الاستعادة مطلوب." });
+      if (project.status !== "failed") return res.status(409).json({ message: "لا تتاح الاستعادة من هذه الشاشة إلا بعد فشل نشر حقيقي." });
+
+      const provider = (project.provider || defaultDeploymentProvider()) as DeploymentProvider;
+      if (!isDeploymentProvider(provider)) return res.status(400).json({ message: "مزود النشر غير صالح" });
+      assertProviderReady(provider);
+      const deploymentId = String(req.body?.deploymentId || "").trim();
+      if (!deploymentId) return res.status(400).json({ message: "اختر إصداراً صالحاً للاستعادة." });
+
+      const candidates = provider === "vercel"
+        ? await listVercelRollbackCandidates(project)
+        : await listManagedRollbackCandidates(provider, project);
+      const target = candidates.find((candidate: any) => candidate.id === deploymentId);
+      if (!target) return res.status(409).json({ message: "الإصدار لم يعد متاحاً للاستعادة؛ حدّث القائمة واختر إصداراً آخر." });
+
+      run = await DeploymentRunModel.create({
+        projectId: project._id,
+        projectSlug: project.slug,
+        projectName: project.name,
+        status: "queued",
+        triggeredBy: user.username || "employee",
+        commitMsg: target.commitMessage || "استعادة إصدار سابق",
+        branch: project.githubBranch,
+        logs: [{ time: new Date(), level: "info", message: `==> طلب استعادة إصدار ${deploymentId} عبر ${provider}.` }],
+        startedAt: new Date(),
+        provider,
+        providerDeploymentId: deploymentId,
+      });
+
+      let nextProviderDeploymentId = deploymentId;
+      let providerStatus = "rollback_applied";
+      let nextStatus = "live";
+      let domain = project.domain || "";
+      if (provider === "vercel") {
+        await rollbackVercelDeployment(project, deploymentId);
+        const targetHost = String(target.url || "").replace(/^https?:\/\//, "").split("/")[0];
+        if (targetHost) domain = targetHost;
+        const health = await checkDeploymentHealth("vercel", target.url || domain);
+        addHealthCheckLog(run, health, "بعد الاستعادة");
+        await run.save();
+        if (!health.ok) {
+          const error: any = new Error(`فشل فحص الموقع بعد الاستعادة: ${health.reason}`);
+          error.code = "health_check_failed";
+          throw error;
+        }
+      } else {
+        const rollback = await rollbackManagedDeployment(provider, project, deploymentId);
+        nextProviderDeploymentId = rollback.providerDeploymentId;
+        providerStatus = rollback.providerStatus || rollback.status;
+        nextStatus = rollback.status === "success" ? "live" : "deploying";
+      }
+
+      run.status = nextStatus === "live" ? "success" : "deploying";
+      run.providerDeploymentId = nextProviderDeploymentId;
+      run.completedAt = nextStatus === "live" ? new Date() : null;
+      run.logs.push({
+        time: new Date(),
+        level: nextStatus === "live" ? "success" : "info",
+        message: nextStatus === "live" ? "==> تم طلب الاستعادة بنجاح من المزود." : "==> بدأت الاستعادة؛ جارٍ التحقق من جاهزية الإصدار.",
+      });
+      await run.save();
+
+      const update: any = {
+        status: nextStatus,
+        providerStatus,
+        providerLastCheckedAt: new Date(),
+        lastDeployAt: nextStatus === "live" ? new Date() : project.lastDeployAt,
+        ...(domain ? { domain } : {}),
+        ...(provider === "vercel" ? { vercelDeploymentId: deploymentId } : { providerDeploymentId: nextProviderDeploymentId }),
+        ...(nextStatus === "live" ? { $inc: { deployCount: 1 } } : {}),
+      };
+      const updatedProject = await DeploymentProjectModel.findByIdAndUpdate(project._id, update, { new: true }).lean();
+      await auditDeploymentAction(req, user, "rollback_deployment", project, {
+        provider,
+        targetDeploymentId: deploymentId,
+        runId: String(run._id),
+      });
+
+      if (nextStatus !== "live") monitorManagedRollback(String(run._id), String(project._id), provider);
+      res.status(nextStatus === "live" ? 200 : 202).json({
+        runId: String(run._id),
+        status: run.status,
+        project: toPublicDeploymentProject(updatedProject),
+      });
+    } catch (e: any) {
+      if (run) {
+        run.status = "failed";
+        run.error = String(e?.message || e);
+        run.completedAt = new Date();
+        run.logs.push({ time: new Date(), level: "error", message: `==> فشلت الاستعادة: ${run.error}` });
+        await run.save().catch(() => {});
+      }
+      res.status(502).json({ message: `تعذرت استعادة الإصدار: ${e.message}`, runId: run ? String(run._id) : undefined });
+    }
   });
 
   // ── Get single run logs ────────────────────────────────────────────────────

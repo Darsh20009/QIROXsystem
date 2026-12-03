@@ -68,6 +68,34 @@ export function isRealDeployment(project: { provider?: unknown; isSimulated?: un
     && project?.isSimulated !== true;
 }
 
+const PROVIDER_HEALTH_HOSTS: Record<Exclude<DeploymentProvider, "simulation">, string[]> = {
+  vercel: ["vercel.app"],
+  render: ["onrender.com"],
+  railway: ["up.railway.app", "railway.app"],
+};
+
+export function normalizeProviderHealthUrl(provider: DeploymentProvider, value: unknown) {
+  if (provider === "simulation") return "";
+  const raw = String(value || "").trim();
+  if (!raw) return "";
+  let parsed: URL;
+  try {
+    parsed = new URL(/^https:\/\//i.test(raw) ? raw : `https://${raw}`);
+  } catch {
+    return "";
+  }
+  if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.port || parsed.search || parsed.hash) return "";
+  const hostname = parsed.hostname.toLowerCase().replace(/\.$/, "");
+  const allowed = PROVIDER_HEALTH_HOSTS[provider].some(suffix =>
+    hostname !== suffix && hostname.endsWith(`.${suffix}`)
+  );
+  return allowed ? parsed.toString() : "";
+}
+
+export function isHealthyDeploymentHttpStatus(status: number) {
+  return Number.isInteger(status) && status >= 200 && status < 400;
+}
+
 export function getDeploymentProvidersConfig() {
   const provider = (id: DeploymentProvider, configured: boolean, description: string) => ({
     id,
@@ -200,6 +228,133 @@ export function normalizeRenderServiceResponse(created: any) {
     providerDeploymentId: String(created?.deployId || service.deployId || ""),
     domain: String(service.serviceDetails?.url || "").replace(/^https?:\/\//, ""),
   };
+}
+
+function rollbackCandidate(id: unknown, createdAt: unknown, status: unknown, message: unknown, url: unknown) {
+  const deploymentId = String(id || "");
+  if (!deploymentId) return null;
+  const parsedDate = createdAt ? new Date(createdAt as any) : null;
+  return {
+    id: deploymentId,
+    createdAt: parsedDate && Number.isFinite(parsedDate.getTime()) ? parsedDate.toISOString() : "",
+    status: String(status || ""),
+    commitMessage: String(message || "").slice(0, 240),
+    url: String(url || "").replace(/^https?:\/\//, ""),
+  };
+}
+
+export function normalizeVercelRollbackCandidates(deployments: any[], activeDeploymentId = "") {
+  if (!Array.isArray(deployments)) return [];
+  return deployments
+    .filter(item => item?.target === "production" && String(item?.readyState || "").toUpperCase() === "READY")
+    .map(item => rollbackCandidate(
+      item?.uid || item?.id,
+      item?.createdAt,
+      item?.readyState,
+      item?.meta?.githubCommitMessage || item?.meta?.gitCommitMessage,
+      item?.url,
+    ))
+    .filter(item => item && item.id !== activeDeploymentId);
+}
+
+export function normalizeRenderRollbackCandidates(deployments: any[], activeDeploymentId = "") {
+  if (!Array.isArray(deployments)) return [];
+  return deployments
+    .filter(item => ["live", "deactivated"].includes(String(item?.status || "").toLowerCase()))
+    .map(item => rollbackCandidate(
+      item?.id,
+      item?.createdAt || item?.finishedAt,
+      item?.status,
+      item?.commit?.message || item?.commitMessage,
+      item?.image?.ref,
+    ))
+    .filter(item => item && item.id !== activeDeploymentId);
+}
+
+export function normalizeRailwayRollbackCandidates(deployments: any[], activeDeploymentId = "") {
+  if (!Array.isArray(deployments)) return [];
+  return deployments
+    .filter(item => item?.canRollback === true && String(item?.status || "").toUpperCase() === "SUCCESS")
+    .map(item => rollbackCandidate(
+      item?.id,
+      item?.createdAt,
+      item?.status,
+      item?.meta?.commitMessage || item?.meta?.message,
+      item?.staticUrl || item?.url,
+    ))
+    .filter(item => item && item.id !== activeDeploymentId);
+}
+
+async function listRailwayRollbackCandidates(project: any) {
+  if (!project.providerProjectId || !project.providerServiceId || !project.providerEnvironmentId) {
+    throw new Error("بيانات مشروع Railway غير مكتملة لعرض الإصدارات السابقة.");
+  }
+  const result = await railwayGraphql(
+    "query deployments($input: DeploymentListInput!, $first: Int) { deployments(input: $input, first: $first) { edges { node { id status createdAt url staticUrl canRollback meta } } } }",
+    {
+      input: {
+        projectId: String(project.providerProjectId),
+        serviceId: String(project.providerServiceId),
+        environmentId: String(project.providerEnvironmentId),
+      },
+      first: 30,
+    },
+  );
+  return normalizeRailwayRollbackCandidates(
+    (result.deployments?.edges || []).map((edge: any) => edge?.node).filter(Boolean),
+    String(project.providerDeploymentId || ""),
+  );
+}
+
+async function listRenderRollbackCandidates(project: any) {
+  if (!project.providerServiceId) throw new Error("بيانات خدمة Render غير مكتملة لعرض الإصدارات السابقة.");
+  const result = await renderFetch(`/services/${encodeURIComponent(String(project.providerServiceId))}/deploys?limit=30`);
+  const deployments = Array.isArray(result) ? result : result?.deploys || [];
+  return normalizeRenderRollbackCandidates(deployments, String(project.providerDeploymentId || ""));
+}
+
+export async function listManagedRollbackCandidates(provider: DeploymentProvider, project: any) {
+  assertProviderReady(provider);
+  if (provider === "railway") return listRailwayRollbackCandidates(project);
+  if (provider === "render") return listRenderRollbackCandidates(project);
+  throw new Error(`استعادة الإصدارات السابقة غير مدعومة للمزود ${provider}.`);
+}
+
+export async function rollbackManagedDeployment(provider: DeploymentProvider, project: any, deploymentId: string) {
+  assertProviderReady(provider);
+  const targetId = String(deploymentId || "");
+  if (!targetId) throw new Error("معرف الإصدار المطلوب استعادته غير صالح.");
+
+  if (provider === "railway") {
+    const result = await railwayGraphql(
+      "mutation deploymentRollback($id: String!) { deploymentRollback(id: $id) { id status } }",
+      { id: targetId },
+    );
+    const deployment = result.deploymentRollback || {};
+    if (!deployment.id) throw new Error("لم يُرجع Railway معرف عملية الاستعادة.");
+    return {
+      providerDeploymentId: String(deployment.id),
+      status: railwayStatus(String(deployment.status || "")),
+      providerStatus: String(deployment.status || "ROLLBACK_REQUESTED"),
+    };
+  }
+
+  if (provider === "render") {
+    if (!project.providerServiceId) throw new Error("بيانات خدمة Render غير مكتملة للاستعادة.");
+    const deployment = await renderFetch(
+      `/services/${encodeURIComponent(String(project.providerServiceId))}/rollback`,
+      "POST",
+      { deployId: targetId },
+    );
+    if (!deployment?.id) throw new Error("لم يُرجع Render معرف عملية الاستعادة.");
+    return {
+      providerDeploymentId: String(deployment.id),
+      status: renderStatus(String(deployment.status || "")),
+      providerStatus: String(deployment.status || "rollback_requested"),
+    };
+  }
+
+  throw new Error(`استعادة الإصدارات السابقة غير مدعومة للمزود ${provider}.`);
 }
 
 export async function ensureRailwayService(project: any) {

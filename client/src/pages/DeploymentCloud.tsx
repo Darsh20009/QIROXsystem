@@ -7,6 +7,11 @@ import { useI18n } from "@/lib/i18n";
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
+  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import {
   Cloud, Github, Zap, Globe, AlertTriangle, CheckCircle2, Clock,
   Plus, RefreshCw, Trash2, Play, Square, ExternalLink, Copy,
   ChevronRight, X, Settings2, Eye, EyeOff, Bot, Send,
@@ -1027,6 +1032,8 @@ function DocsTab({ project }: { project: any }) {
 function ProjectDetail({ project, onBack }: { project: any; onBack: () => void }) {
   const [activeRun, setActiveRun] = useState<any>(null);
   const [showAI, setShowAI] = useState(false);
+  const [rollbackOpen, setRollbackOpen] = useState(false);
+  const [rollbackTarget, setRollbackTarget] = useState<any>(null);
   const [activeTab, setActiveTab] = useState<"logs" | "docs" | "settings">("logs");
   const { toast } = useToast();
   const qc = useQueryClient();
@@ -1066,6 +1073,19 @@ function ProjectDetail({ project, onBack }: { project: any; onBack: () => void }
   const currentProject = freshProject || project;
   const displayRun = liveRun || activeRun;
   const isDeploying = displayRun && ["queued","building","deploying"].includes(displayRun.status);
+  const isRealProject = !currentProject.isSimulated && currentProject.provider !== "simulation";
+
+  const { data: rollbackData, isLoading: rollbackLoading, error: rollbackError } = useQuery<any>({
+    queryKey: ["/api/deploy/projects", project.id || project._id, "rollback-candidates"],
+    queryFn: async () => {
+      const response = await fetch(`/api/deploy/projects/${project.id || project._id}/rollback-candidates`);
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(body.message || "تعذر تحميل الإصدارات السابقة");
+      return body;
+    },
+    enabled: rollbackOpen && currentProject.status === "failed" && isRealProject,
+    retry: false,
+  });
 
   const deployMutation = useMutation({
     mutationFn: () => apiRequest("POST", `/api/deploy/projects/${project.id || project._id}/deploy`, {}),
@@ -1112,6 +1132,27 @@ function ProjectDetail({ project, onBack }: { project: any; onBack: () => void }
       refetchRuns();
     },
     onError: (e: any) => toast({ title: "تعذرت إعادة المحاولة", description: e.message, variant: "destructive" }),
+  });
+
+  const rollbackMutation = useMutation({
+    mutationFn: async () => {
+      if (!rollbackTarget?.id) throw new Error("اختر إصداراً أولاً");
+      const response = await apiRequest("POST", `/api/deploy/projects/${project.id || project._id}/rollback`, {
+        deploymentId: rollbackTarget.id,
+        confirm: true,
+      });
+      return response.json();
+    },
+    onSuccess: () => {
+      setRollbackOpen(false);
+      setRollbackTarget(null);
+      toast({ title: "بدأت استعادة الإصدار", description: "جارٍ متابعة حالة المزود في سجل النشر." });
+      qc.invalidateQueries({ queryKey: ["/api/deploy/projects"] });
+      qc.invalidateQueries({ queryKey: ["/api/deploy/projects", project.id || project._id] });
+      qc.invalidateQueries({ queryKey: ["/api/deploy/projects", project.id || project._id, "runs"] });
+      refetchRuns();
+    },
+    onError: (e: any) => toast({ title: "تعذرت استعادة الإصدار", description: e.message, variant: "destructive" }),
   });
 
   return (
@@ -1171,6 +1212,14 @@ function ProjectDetail({ project, onBack }: { project: any; onBack: () => void }
                   <button onClick={() => stopMutation.mutate()} disabled={stopMutation.isPending}
                     className="flex items-center gap-1.5 text-xs text-amber-500 bg-amber-500/10 hover:bg-amber-500/15 border border-amber-500/20 px-3 py-2 rounded-xl transition-all">
                     {stopMutation.isPending ? <Loader2 size={12} className="animate-spin" /> : <Square size={12} />} إيقاف
+                  </button>
+                )}
+                {currentProject.status === "failed" && isRealProject && (
+                  <button
+                    onClick={() => { setRollbackTarget(null); setRollbackOpen(true); }}
+                    disabled={rollbackMutation.isPending}
+                    className="flex items-center gap-1.5 text-xs text-amber-500 bg-amber-500/10 hover:bg-amber-500/15 border border-amber-500/20 px-3 py-2 rounded-xl transition-all disabled:opacity-50">
+                    <RotateCcw size={12} /> استعادة إصدار سابق
                   </button>
                 )}
                 <button onClick={() => currentProject.status === "failed" ? retryMutation.mutate() : deployMutation.mutate()}
@@ -1307,6 +1356,54 @@ function ProjectDetail({ project, onBack }: { project: any; onBack: () => void }
         </div>
       )}
       {activeTab === "settings" && <ProjectSettings project={currentProject} />}
+      <AlertDialog open={rollbackOpen} onOpenChange={setRollbackOpen}>
+        <AlertDialogContent dir="rtl">
+          <AlertDialogHeader>
+            <AlertDialogTitle>استعادة إصدار سابق</AlertDialogTitle>
+            <AlertDialogDescription>
+              سيحوّل هذا الإجراء الخدمة الحقيقية إلى إصدار سابق لدى {currentProject.provider}. اختر نسخة موثوقة ثم أكّد؛ لا يمكن استعادة وضع المحاكاة.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <div className="max-h-64 space-y-2 overflow-y-auto">
+            {rollbackLoading ? (
+              <div className="flex items-center gap-2 py-4 text-sm text-muted-foreground"><Loader2 size={15} className="animate-spin" /> تحميل الإصدارات...</div>
+            ) : rollbackError ? (
+              <div className="rounded-lg border border-red-500/30 bg-red-500/5 p-3 text-sm text-red-600">{(rollbackError as Error).message}</div>
+            ) : (rollbackData?.candidates || []).length === 0 ? (
+              <div className="rounded-lg border border-border p-3 text-sm text-muted-foreground">لا يوجد إصدار سابق صالح للاستعادة.</div>
+            ) : (rollbackData?.candidates || []).map((candidate: any) => (
+              <button
+                key={candidate.id}
+                type="button"
+                onClick={() => setRollbackTarget(candidate)}
+                className={`w-full rounded-lg border p-3 text-right transition-colors ${
+                  rollbackTarget?.id === candidate.id
+                    ? "border-violet-500 bg-violet-500/10"
+                    : "border-border hover:bg-muted/60"
+                }`}>
+                <span className="block truncate text-sm font-semibold">{candidate.commitMessage || "إصدار سابق"}</span>
+                <span className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+                  <span dir="ltr">{candidate.id}</span>
+                  <span>{candidate.createdAt ? new Date(candidate.createdAt).toLocaleString() : "التاريخ غير متاح"}</span>
+                  <span>{candidate.status}</span>
+                </span>
+              </button>
+            ))}
+          </div>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={rollbackMutation.isPending}>إلغاء</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={!rollbackTarget || rollbackLoading || rollbackMutation.isPending}
+              onClick={(event) => {
+                event.preventDefault();
+                rollbackMutation.mutate();
+              }}>
+              {rollbackMutation.isPending ? <Loader2 size={14} className="ml-2 animate-spin" /> : <RotateCcw size={14} className="ml-2" />}
+              تأكيد الاستعادة
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }
