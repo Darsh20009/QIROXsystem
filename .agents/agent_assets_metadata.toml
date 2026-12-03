@@ -63,3 +63,17 @@ mtime_ms = 1796305125610
 storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:a2083f7b-2a3c-4ca7-b2b5-0630676f66db/1c17fbc7-3e3e-4c5d-b1d5-bb6b36d6e734/2b0e8c9b-2568-474c-81db-48bff2d66d92"
 storage_version_token = "1796305176700704"
 content_type = "text/markdown"
+
+[[outputs]]
+id = "CE8TKXK-fmKzpnGlp1lEX"
+uri = "file://docs/qirox-build-review-v2.md"
+type = "text"
+title = "حالة تطوير QIROX Build والتحقق"
+description = "ما أُضيف للمراجعة والتراجع، نتائج الاختبارات، ومتطلبات خدمة التشغيل المنفصلة قبل إكمال المهمة."
+logical_id = "02f10012-b8c3-4627-b237-48bb40cbd36c"
+content_hash = "sha256:82d8d9793eca53fa7504bf234eec2052224e7191bf28f2f5ced937394785a2f8"
+size = 6940
+mtime_ms = 1796312153134
+storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:a2083f7b-2a3c-4ca7-b2b5-0630676f66db/02f10012-b8c3-4627-b237-48bb40cbd36c/f12fef15-0dbb-462e-b60b-7f0018a5793b"
+storage_version_token = "1796312349242399"
+content_type = "text/markdown"

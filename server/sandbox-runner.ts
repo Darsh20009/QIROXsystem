@@ -1,6 +1,4 @@
-import { ChildProcess, spawn } from "child_process";
-import fs from "node:fs";
-import os from "node:os";
+import { ChildProcess } from "child_process";
 import path from "path";
 import net from "node:net";
 import { getProjectDir } from "./sandbox-fs";
@@ -19,9 +17,8 @@ export function sanitizeCommand(cmd: string): string {
     throw new Error("أمر غير آمن — يحتوي رموز ممنوعة");
   }
   const parts = cmd.trim().split(/\s+/);
-  const base = parts[0].replace(/^(npx|npm\s+run)\s+/, "");
   const baseCmd = path.basename(parts[0]);
-  if (!ALLOWED_COMMANDS.includes(baseCmd) && !parts[0].startsWith("npm") && !parts[0].startsWith("npx")) {
+  if (!ALLOWED_COMMANDS.includes(baseCmd) || parts[0] !== baseCmd || !cmd.trim()) {
     throw new Error(`أمر غير مسموح: ${baseCmd}`);
   }
   return cmd.trim();
@@ -66,80 +63,9 @@ const SANDBOX_LIMITS = {
   tempSize: "128m",
 };
 
-const ISOLATION_SCRIPT = `set -eu
-ROOTFS="$1"
-PROJECT_DIR="$2"
-COMMAND="$3"
-
-mount --make-rprivate /
-mount -t tmpfs -o size=256m tmpfs "$ROOTFS"
-mkdir -p "$ROOTFS/bin" "$ROOTFS/usr/bin" "$ROOTFS/usr/lib" "$ROOTFS/usr/lib64"
-mkdir -p "$ROOTFS/nix/store" "$ROOTFS/workspace" "$ROOTFS/tmp" "$ROOTFS/proc"
-mkdir -p "$ROOTFS/run" "$ROOTFS/dev" "$ROOTFS/dev/shm" "$ROOTFS/home/qirox"
-
-mount --bind /nix/store "$ROOTFS/nix/store"
-mount -o remount,bind,ro "$ROOTFS/nix/store"
-mount --bind /usr/bin "$ROOTFS/usr/bin"
-mount -o remount,bind,ro "$ROOTFS/usr/bin"
-mount --bind /usr/lib "$ROOTFS/usr/lib"
-mount -o remount,bind,ro "$ROOTFS/usr/lib"
-if [ -d /usr/lib64 ]; then
-  mount --bind /usr/lib64 "$ROOTFS/usr/lib64"
-  mount -o remount,bind,ro "$ROOTFS/usr/lib64"
-fi
-rmdir "$ROOTFS/bin"
-ln -s /usr/bin "$ROOTFS/bin"
-ln -s /usr/lib "$ROOTFS/lib"
-ln -s /usr/lib64 "$ROOTFS/lib64"
-
-mount -t tmpfs -o size=128m tmpfs "$ROOTFS/tmp"
-mkdir -p "$ROOTFS/proc" "$ROOTFS/run" "$ROOTFS/dev"
-touch "$ROOTFS/dev/null" "$ROOTFS/dev/zero" "$ROOTFS/dev/urandom" "$ROOTFS/dev/random"
-mount --bind /dev/null "$ROOTFS/dev/null"
-mount --bind /dev/zero "$ROOTFS/dev/zero"
-mount --bind /dev/urandom "$ROOTFS/dev/urandom"
-mount --bind /dev/random "$ROOTFS/dev/random"
-mkdir -p "$ROOTFS/dev/shm"
-
-mkdir -p "$ROOTFS/etc/ssl/certs"
-for config_file in resolv.conf hosts nsswitch.conf; do
-  if [ -f "/etc/$config_file" ]; then
-    cp "/etc/$config_file" "$ROOTFS/etc/$config_file"
-  fi
-done
-if [ -d /etc/ssl/certs ]; then
-  cp -a /etc/ssl/certs/. "$ROOTFS/etc/ssl/certs/" 2>/dev/null || true
-fi
-printf 'root:x:0:0:QIROX sandbox:/workspace/.qirox-home:/bin/sh\\n' > "$ROOTFS/etc/passwd"
-printf 'root:x:0:\\n' > "$ROOTFS/etc/group"
-
-mount --bind "$PROJECT_DIR" "$ROOTFS/workspace"
-mount -o remount,bind,rw "$ROOTFS/workspace"
-cd "$ROOTFS"
-exec /usr/sbin/chroot "$ROOTFS" /bin/sh -c 'cd /workspace && exec /bin/sh -c "$1"' qirox-sandbox "$COMMAND"
-`;
-
 function positiveInteger(raw: string | undefined, fallback: number, min: number, max: number): number {
   const value = Number(raw);
   return Number.isInteger(value) && value >= min && value <= max ? value : fallback;
-}
-
-function sandboxPath(hostPath: string | undefined): string {
-  const availablePaths = (hostPath || process.env.PATH || "/usr/bin:/bin")
-    .split(path.delimiter)
-    .filter((entry) => entry.startsWith("/nix/store/") || ["/usr/bin", "/bin"].includes(entry));
-  return Array.from(new Set(["/usr/bin", "/bin", ...availablePaths])).join(path.delimiter);
-}
-
-function isolatedEnvironment(env: Record<string, string>): Record<string, string> {
-  const projectEnv = { ...env };
-  projectEnv.PATH = sandboxPath(env.PATH);
-  projectEnv.HOME = "/workspace/.qirox-home";
-  projectEnv.TMPDIR = "/tmp";
-  projectEnv.TMP = "/tmp";
-  projectEnv.TEMP = "/tmp";
-  projectEnv.PWD = "/workspace";
-  return projectEnv;
 }
 
 function terminateProcess(child: ChildProcess, signal: NodeJS.Signals = "SIGTERM"): void {
@@ -156,48 +82,28 @@ export function spawnSandboxCommand(
   env: Record<string, string>,
   options: { detached?: boolean } = {},
 ): ChildProcess {
-  if (!fs.existsSync("/usr/bin/unshare") || !fs.existsSync("/usr/bin/prlimit") || !fs.existsSync("/usr/sbin/chroot")) {
-    throw new Error("يتطلب تشغيل المشروع دعماً لعزل Linux؛ أوقف التشغيل بدلاً من تشغيله بصلاحيات الخادم.");
-  }
-  const safeCommand = sanitizeCommand(command);
-  const projectDir = getProjectDir(projectId);
-  if (!fs.existsSync(projectDir)) throw new Error("مجلد المشروع غير موجود");
+  sanitizeCommand(command);
+  // Command allowlists and a stripped environment are not a security boundary.
+  // Never fall back to running customer code under QIROX's OS identity. A
+  // separate execution service with enforced tenant/network/resource limits
+  // must be connected before this entry point can return a child process.
+  throw new SandboxExecutionUnavailableError();
+}
 
-  const runtimeRoot = fs.mkdtempSync(path.join(os.tmpdir(), "qirox-sandbox-"));
-  const rootfs = path.join(runtimeRoot, "rootfs");
-  fs.mkdirSync(rootfs);
-  const processEnv = isolatedEnvironment(env);
-  const child = spawn("/usr/bin/prlimit", [
-    `--as=${SANDBOX_LIMITS.addressSpaceBytes}:${SANDBOX_LIMITS.addressSpaceBytes}`,
-    `--cpu=${SANDBOX_LIMITS.cpuSeconds}:${SANDBOX_LIMITS.cpuSeconds}`,
-    `--fsize=${SANDBOX_LIMITS.fileSizeBytes}:${SANDBOX_LIMITS.fileSizeBytes}`,
-    `--nofile=${SANDBOX_LIMITS.openFiles}:${SANDBOX_LIMITS.openFiles}`,
-    "--",
-    "/usr/bin/unshare",
-    "--user",
-    "--map-root-user",
-    "--mount",
-    "--pid",
-    "--fork",
-    "/bin/sh",
-    "-c",
-    ISOLATION_SCRIPT,
-    "qirox-sandbox-isolation",
-    rootfs,
-    projectDir,
-    safeCommand,
-  ], {
-    cwd: projectDir,
-    env: processEnv,
-    stdio: ["ignore", "pipe", "pipe"],
-    detached: options.detached ?? true,
-  });
-  const cleanup = () => {
-    try { fs.rmSync(runtimeRoot, { recursive: true, force: true }); } catch {}
+export class SandboxExecutionUnavailableError extends Error {
+  readonly status = 503;
+  constructor() {
+    super("التشغيل والبناء متوقفان بأمان: لم تُربط خدمة تشغيل معزولة بعد. يمكنك تحرير الملفات ومراجعة تغييرات الذكاء الاصطناعي وحفظها.");
+  }
+}
+
+export function getSandboxExecutionAvailability() {
+  return {
+    available: false,
+    code: "ISOLATED_RUNNER_REQUIRED",
+    message: new SandboxExecutionUnavailableError().message,
+    limitsEnforced: false,
   };
-  child.once("close", cleanup);
-  child.once("error", cleanup);
-  return child;
 }
 
 export function getSandboxExecutionLimits() {
@@ -305,6 +211,8 @@ export async function startProcess(
   ownerId: string,
   opts: { startCmd: string; installCmd?: string; env?: Record<string, string>; runtime?: string }
 ): Promise<{ port: number; pid: number }> {
+  // Check before stopping an existing process or reserving resources.
+  if (!getSandboxExecutionAvailability().available) throw new SandboxExecutionUnavailableError();
   if (runningProcesses.has(projectId)) {
     await stopProcess(projectId);
   }

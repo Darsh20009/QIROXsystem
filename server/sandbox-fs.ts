@@ -11,8 +11,8 @@ const SANDBOXES_ROOT = process.env.VERCEL
 if (!fs.existsSync(SANDBOXES_ROOT)) fs.mkdirSync(SANDBOXES_ROOT, { recursive: true });
 
 function projectDir(projectId: string): string {
-  const safe = projectId.replace(/[^a-zA-Z0-9_-]/g, "");
-  return path.join(SANDBOXES_ROOT, safe);
+  if (!/^[a-zA-Z0-9_-]+$/.test(projectId)) throw new Error("Invalid project identifier");
+  return path.join(SANDBOXES_ROOT, projectId);
 }
 
 export function safePath(projectId: string, relativePath: string): string {
@@ -21,21 +21,24 @@ export function safePath(projectId: string, relativePath: string): string {
   if (!resolved.startsWith(base + path.sep) && resolved !== base) {
     throw new Error("Path traversal detected");
   }
-  try {
-    if (fs.existsSync(resolved)) {
-      const real = fs.realpathSync(resolved);
-      if (!real.startsWith(base + path.sep) && real !== base) {
-        throw new Error("Symlink escape detected");
-      }
+  // Check every existing ancestor, including the workspace root. Checking only
+  // the leaf permits a non-existing file beneath a symlink to escape the root.
+  let ancestor = resolved;
+  while (ancestor.startsWith(base + path.sep) || ancestor === base) {
+    try {
+      if (fs.lstatSync(ancestor).isSymbolicLink()) throw new Error("Symlink escape detected");
+    } catch (error: any) {
+      if (error.code !== "ENOENT") throw error;
     }
-  } catch (e: any) {
-    if (e.message === "Symlink escape detected") throw e;
+    if (ancestor === base) break;
+    ancestor = path.dirname(ancestor);
   }
   return resolved;
 }
 
 export function ensureProjectDir(projectId: string): string {
   const dir = projectDir(projectId);
+  safePath(projectId, "");
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
   return dir;
 }
@@ -94,7 +97,7 @@ export interface FileTreeEntry {
 
 export function listTree(projectId: string, subPath: string = "", depth: number = 3): FileTreeEntry[] {
   const base = projectDir(projectId);
-  const abs = subPath ? safePath(projectId, subPath) : base;
+  const abs = safePath(projectId, subPath);
   if (!fs.existsSync(abs)) return [];
   return buildTree(abs, base, depth);
 }
@@ -107,6 +110,7 @@ function buildTree(dir: string, root: string, depth: number): FileTreeEntry[] {
 
   for (const entry of entries) {
     if (IGNORE.has(entry.name) || entry.name.startsWith(".")) continue;
+    if (entry.isSymbolicLink()) continue;
     const fullPath = path.join(dir, entry.name);
     const relPath = path.relative(root, fullPath);
     if (entry.isDirectory()) {
@@ -138,6 +142,7 @@ function getDirSize(dirPath: string): number {
   try {
     const entries = fs.readdirSync(dirPath, { withFileTypes: true });
     for (const entry of entries) {
+      if (entry.isSymbolicLink()) continue;
       const full = path.join(dirPath, entry.name);
       if (entry.isDirectory()) {
         if (entry.name === "node_modules" || entry.name === ".git") continue;

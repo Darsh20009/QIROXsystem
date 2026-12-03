@@ -139,9 +139,9 @@ export class FeatureFlagEngine {
 
     // QIROX Build uses existing workspace, GitHub, and deployment services.
     [FeatureFlag.QIROX_BUILD_V1,       true],
-    // AI file edits are reviewed before being applied. Disable to roll back to
-    // the unchanged legacy agent endpoint while retaining the isolated runner.
-    [FeatureFlag.QIROX_BUILD_REVIEW_V2, true],
+    // AI review remains opt-in until signed-in QA approves the new interface.
+    // Disabling it must never restore unsafe same-user execution.
+    [FeatureFlag.QIROX_BUILD_REVIEW_V2, false],
 
     // Role-based daily brief — off until QA enables it.
     [FeatureFlag.DAILY_ROLE_BRIEF,     false],

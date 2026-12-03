@@ -1,12 +1,15 @@
 import type { Express, Request, Response } from "express";
 import type { Server as HttpServer } from "http";
 import crypto from "crypto";
+import mongoose from "mongoose";
 import path from "path";
 import { createProxyMiddleware, fixRequestBody } from "http-proxy-middleware";
 import { runSandboxAgent } from "./sandbox-agent";
 import { recordSandboxLog } from "./sandbox-runner";
 import { rewriteSandboxPreviewPath } from "./sandbox-preview-path";
 import { canAccessSandboxProject } from "./sandbox-access";
+import { registerSandboxReviewRoutes } from "./sandbox-review-routes";
+import { assertSandboxNotChanging } from "./sandbox-changes";
 
 const ENC_KEY_RAW = process.env.SANDBOX_ENC_KEY;
 if (!ENC_KEY_RAW) {
@@ -253,9 +256,11 @@ async function requireProjectAccess(req: Request, res: Response): Promise<{ user
   const { SandboxProjectModel } = await import("./models");
   const projectId = req.params.projectId || req.params.id;
   if (!projectId) { res.status(400).json({ error: "معرّف المشروع مطلوب" }); return null; }
+  if (!mongoose.isValidObjectId(projectId)) { res.status(400).json({ error: "معرّف المشروع غير صالح" }); return null; }
   const project = await SandboxProjectModel.findById(projectId);
   if (!project) { res.status(404).json({ error: "المشروع غير موجود" }); return null; }
   const isOwner = String(project.ownerId) === String(user._id || user.id);
+  const isAdmin = ["admin", "manager", "cto"].includes(user.role);
   let isProjectDeveloper = false;
 
   // A workspace created from a client project belongs to the workspace owner,
@@ -433,6 +438,46 @@ function invalidateProxy(projectId: string, port: number): void {
 }
 
 export function registerSandboxRoutes(app: Express, httpServer?: HttpServer): void {
+  registerSandboxReviewRoutes(app, requireProjectAccess);
+
+  // All local customer-code execution is refused until a separately isolated
+  // execution service is connected. Do not mistake command filtering for
+  // isolation from QIROX's credentials, network or tenant files.
+  const executionRequiredPaths = [
+    "/api/sandbox/projects/:id/command",
+    "/api/sandbox/projects/:id/start",
+    "/api/sandbox/projects/:id/restart",
+    "/api/sandbox/projects/:id/build",
+    "/api/sandbox/projects/:id/preflight",
+    "/api/sandbox/:id/ai/agent",
+  ];
+  for (const executionPath of executionRequiredPaths) app.post(executionPath, async (req, res) => {
+    const ctx = await requireProjectAccess(req, res);
+    if (!ctx) return;
+    const { getSandboxExecutionAvailability } = await import("./sandbox-runner");
+    const execution = getSandboxExecutionAvailability();
+    recordSandboxLog(String(ctx.user._id || ctx.user.id), String(ctx.project._id), "stderr", execution.message);
+    res.status(503).json({ error: execution.message, execution });
+  });
+
+  app.post("/api/sandbox/:id/ai/generate", async (req, res, next) => {
+    // Explanation remains read-only. Legacy generate/edit/full-project writes
+    // eagerly and bypasses review, so it must not remain an alternate write API.
+    if (req.body?.mode === "explain") return next();
+    const ctx = await requireProjectAccess(req, res);
+    if (!ctx) return;
+    res.status(409).json({
+      error: "لحماية ملفاتك، استخدم مسار مراجعة تغييرات QIROX Build قبل اعتماد أي تعديل.",
+      code: "AI_REVIEW_REQUIRED",
+    });
+  });
+
+  app.get("/api/sandbox/projects/:id/execution", async (req, res) => {
+    const ctx = await requireProjectAccess(req, res);
+    if (!ctx) return;
+    const { getSandboxExecutionAvailability, getSandboxExecutionLimits } = await import("./sandbox-runner");
+    res.json({ ...getSandboxExecutionAvailability(), proposedLimits: getSandboxExecutionLimits() });
+  });
 
   // ── Project CRUD ──────────────────────────────────────────────────────────
 
@@ -726,6 +771,7 @@ export function registerSandboxRoutes(app: Express, httpServer?: HttpServer): vo
     const ctx = await requireProjectAccess(req, res);
     if (!ctx) return;
     try {
+      assertSandboxNotChanging(String(ctx.project._id));
       const { path: filePath, content } = req.body;
       if (!filePath) return res.status(400).json({ error: "مسار الملف مطلوب" });
       const { writeFile } = await import("./sandbox-fs");
@@ -753,6 +799,7 @@ export function registerSandboxRoutes(app: Express, httpServer?: HttpServer): vo
     const ctx = await requireProjectAccess(req, res);
     if (!ctx) return;
     try {
+      assertSandboxNotChanging(String(ctx.project._id));
       const filePath = (req.query.path as string) || req.body.path;
       if (!filePath) return res.status(400).json({ error: "مسار الملف مطلوب" });
       const { deleteFile } = await import("./sandbox-fs");
@@ -769,6 +816,7 @@ export function registerSandboxRoutes(app: Express, httpServer?: HttpServer): vo
     const ctx = await requireProjectAccess(req, res);
     if (!ctx) return;
     try {
+      assertSandboxNotChanging(String(ctx.project._id));
       const { oldPath, newPath } = req.body;
       if (!oldPath || !newPath) return res.status(400).json({ error: "المسار القديم والجديد مطلوبان" });
       const { renameFile } = await import("./sandbox-fs");
@@ -968,7 +1016,7 @@ export function registerSandboxRoutes(app: Express, httpServer?: HttpServer): vo
       const { sanitizeCommand } = await import("./sandbox-runner");
       const { recordSandboxLog } = await import("./sandbox-runner");
       const pid = String(ctx.project._id);
-      const projectDir = path.join(SANDBOX_ROOT, pid);
+      const projectDir = (await import("./sandbox-fs")).getProjectDir(pid);
       const buildCmd = ctx.project.buildCmd;
 
       if (!buildCmd) {

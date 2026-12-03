@@ -20,9 +20,11 @@ import { SiGithub } from "react-icons/si";
 import { FileTree } from "./FileTree";
 import { CodeEditor } from "./CodeEditor";
 import { AIPanel, type SelectedElement } from "./AIPanel";
+import { BuildReviewPanel } from "./BuildReviewPanel";
 import { EnvVarsPanel } from "./EnvVarsPanel";
 import { GitHubPanel } from "./GitHubPanel";
 import { DeploymentPanel } from "./DeploymentPanel";
+import { useFeatureFlags } from "@/features/customer-journey/hooks/use-feature-flags";
 
 interface OpenTab {
   path: string;
@@ -200,6 +202,7 @@ export function SandboxIDE({ projectId, adminOrderId }: SandboxIDEProps) {
   const selectionCleanupRef = useRef<(() => void) | null>(null);
   const importedDeploymentEnvRef = useRef(false);
   const { data: user } = useUser();
+  const { flags: featureFlags } = useFeatureFlags();
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedElement, setSelectedElement] = useState<SelectedElement | null>(null);
 
@@ -319,6 +322,15 @@ export function SandboxIDE({ projectId, adminOrderId }: SandboxIDEProps) {
     enabled: Boolean(projectId),
     refetchInterval: 2000,
     staleTime: 0,
+  });
+  const { data: executionAvailability } = useQuery<{ available: boolean; message: string }>({
+    queryKey: ["/api/sandbox/projects", projectId, "execution"],
+    queryFn: async () => {
+      const response = await apiRequest("GET", `/api/sandbox/projects/${projectId}/execution`);
+      return response.json();
+    },
+    enabled: Boolean(projectId),
+    staleTime: 60_000,
   });
   useEffect(() => {
     if (!runtimeStatus?.isRunning) return;
@@ -621,6 +633,31 @@ export function SandboxIDE({ projectId, adminOrderId }: SandboxIDEProps) {
       saveFile(activeTab, code);
     }
   };
+
+  const refreshFilesAfterBuildReview = useCallback(async () => {
+    const openTabs = latestTabsRef.current.filter((tab) => !tab.dirty);
+    try {
+      await Promise.all(openTabs.map(async (tab) => {
+        const res = await fetch(`/api/sandbox/projects/${projectId}/file?path=${encodeURIComponent(tab.path)}`, { credentials: "include" });
+        if (res.status === 404) {
+          setTabs((current) => current.filter((entry) => entry.path !== tab.path || entry.dirty));
+          setActiveTab((current) => current === tab.path ? null : current);
+          return;
+        }
+        if (!res.ok) throw new Error(ar ? "تعذر تحديث الملف" : "Could not refresh file");
+        const data: { path: string; content: string } = await res.json();
+        setTabs((current) => current.map((entry) =>
+          entry.path === tab.path && !entry.dirty ? { ...entry, content: data.content || "" } : entry
+        ));
+      }));
+    } finally {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["/api/sandbox/projects", projectId, "files"] }),
+        queryClient.invalidateQueries({ queryKey: ["/api/sandbox/projects", projectId] }),
+        queryClient.invalidateQueries({ queryKey: ["/api/sandbox/projects"] }),
+      ]);
+    }
+  }, [projectId, queryClient, ar]);
 
   const handleDownload = async () => {
     try {
@@ -1140,14 +1177,25 @@ export function SandboxIDE({ projectId, adminOrderId }: SandboxIDEProps) {
                     {ar ? "نشر" : "Deploy"}
                   </TabsTrigger>
                 </TabsList>
-                <TabsContent value="ai" className="m-0 flex-1 overflow-hidden">
-                  <AIPanel
-                    projectId={projectId}
-                    activeFile={activeTab}
-                    selectedElement={selectedElement}
-                    onApplyToEditor={handleApplyToEditor}
-                    onCreateFile={handleCreateFileFromAI}
-                  />
+                <TabsContent value="ai" className="m-0 min-h-0 flex-1 overflow-hidden data-[state=active]:flex data-[state=active]:flex-col">
+                  {executionAvailability?.available === false && (
+                    <p role="status" className="border-b border-amber-500/30 bg-amber-500/5 p-3 text-xs leading-5 text-foreground">
+                      {ar ? executionAvailability.message : "Run and build are safely paused until an isolated execution service is connected. Editing and reviewed AI changes remain available."}
+                    </p>
+                  )}
+                  <div className="min-h-0 flex-1 overflow-hidden">
+                  {featureFlags.FEATURE_QIROX_BUILD_REVIEW_V2 ? (
+                    <BuildReviewPanel projectId={projectId} beforeAction={flushPendingSaves} onFilesChanged={refreshFilesAfterBuildReview} />
+                  ) : (
+                    <AIPanel
+                      projectId={projectId}
+                      activeFile={activeTab}
+                      selectedElement={selectedElement}
+                      onApplyToEditor={handleApplyToEditor}
+                      onCreateFile={handleCreateFileFromAI}
+                    />
+                  )}
+                  </div>
                 </TabsContent>
                 <TabsContent value="env" className="m-0 flex-1 overflow-hidden">
                   <EnvVarsPanel projectId={projectId} />

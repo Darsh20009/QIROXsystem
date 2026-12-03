@@ -64,7 +64,10 @@ function flattenFiles(entries: any[], result: string[] = []): string[] {
 }
 
 function buildProjectContext(projectId: string): string {
-  const paths = flattenFiles(listTree(projectId, "", 4));
+  const paths = flattenFiles(listTree(projectId, "", 4)).filter((filePath) => {
+    try { validateProjectPath(filePath); return true; }
+    catch { return false; }
+  });
   const priority = [
     "package.json",
     "package-lock.json",
@@ -93,6 +96,7 @@ function buildProjectContext(projectId: string): string {
       if (remaining <= 0) break;
       const clipped = content
         .slice(0, Math.min(remaining, 24_000))
+        .replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-]*PRIVATE KEY-----|$)/g, "[REDACTED PRIVATE KEY]")
         .replace(
           /((?:api[_-]?key|secret|password|token|private[_-]?key|mongodb[_-]?uri)\s*[:=]\s*["']?)[^"'`\s,}]+/gi,
           "$1[REDACTED]",
@@ -132,10 +136,8 @@ export function validateProjectPath(filePath: string): string {
     !normalized ||
     normalized.startsWith("/") ||
     normalized.includes("..") ||
-    normalized.startsWith(".git/") ||
-    normalized.startsWith("node_modules/") ||
-    normalized === ".env" ||
-    normalized.startsWith(".env.") ||
+    normalized.split("/").some((part) => part.startsWith(".") || part === "node_modules") ||
+    /(^|\/)(?:credentials(?:\.[^/]*)?|secrets?(?:\.[^/]*)?)$/i.test(normalized) ||
     /(^|\/)(id_rsa|.*\.(pem|key|p12|pfx))$/i.test(normalized)
   ) {
     throw new Error(`مسار ملف غير مسموح: ${normalized}`);
@@ -212,6 +214,10 @@ ${context}`;
 }
 
 export async function runSandboxAgent(options: AgentOptions): Promise<SandboxAgentResult> {
+  // The legacy endpoint writes eagerly. Keep it present for compatibility, but
+  // refuse direct invocations too until a trusted execution boundary exists.
+  const { getSandboxExecutionAvailability, SandboxExecutionUnavailableError } = await import("./sandbox-runner");
+  if (!getSandboxExecutionAvailability().available) throw new SandboxExecutionUnavailableError();
   const maxIterations = Math.max(1, Math.min(5, options.maxIterations || 4));
   const client = getOpenAIClient();
   const model = options.model || (hasExternalAI() ? getExternalAIModel() : "qirox-local-qwen2.5-0.5b");
@@ -360,7 +366,7 @@ ${context}`,
     ],
     temperature: 0.15,
     max_tokens: 12_000,
-  });
+  }, { timeout: 90_000, maxRetries: 0 });
   const plan = parsePlan(completion.choices[0]?.message?.content || "{}");
   const rawPatches = Array.isArray(plan.patches) ? plan.patches : [];
   if (rawPatches.length > MAX_PATCH_FILES) throw new Error("اقترح الوكيل ملفات أكثر من الحد المسموح للمراجعة");
