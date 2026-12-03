@@ -69,6 +69,7 @@ export const FeatureFlag = {
   // ── QIROX Build lifecycle ──────────────────────────────────────────────────
   QIROX_BUILD_V1:           "FEATURE_QIROX_BUILD_V1",
   QIROX_BUILD_REVIEW_V2:    "FEATURE_QIROX_BUILD_REVIEW_V2",
+  QIROX_BUILD_E2B_V2:       "FEATURE_QIROX_BUILD_E2B_V2",
 
   // ── Role-based daily AI brief ─────────────────────────────────────────────
   DAILY_ROLE_BRIEF:         "FEATURE_DAILY_ROLE_BRIEF",

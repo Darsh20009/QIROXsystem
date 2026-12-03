@@ -4,6 +4,7 @@ import net from "node:net";
 import { getProjectDir } from "./sandbox-fs";
 import { pushToUser, broadcastSandboxLog } from "./ws";
 import { createSandboxEnvironment } from "./sandbox-env";
+import { getE2BAvailability } from "./sandbox-e2b";
 
 const ALLOWED_COMMANDS = [
   "node", "npm", "npx", "python", "python3", "pip", "pip3",
@@ -98,12 +99,7 @@ export class SandboxExecutionUnavailableError extends Error {
 }
 
 export function getSandboxExecutionAvailability() {
-  return {
-    available: false,
-    code: "ISOLATED_RUNNER_REQUIRED",
-    message: new SandboxExecutionUnavailableError().message,
-    limitsEnforced: false,
-  };
+  return getE2BAvailability();
 }
 
 export function getSandboxExecutionLimits() {

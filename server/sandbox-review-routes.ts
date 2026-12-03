@@ -113,7 +113,10 @@ export function registerSandboxReviewRoutes(
           change.status = "discarded";
           return res.json({ change: publicChange(change) });
         }
-        if (isRunning(pid)) throw new SandboxChangeError("أوقف تشغيل المشروع قبل اعتماد التغييرات أو استعادتها.");
+        const { getE2BAvailability, hasRemoteRuntimeLease } = await import("./sandbox-e2b");
+        if (isRunning(pid) || (getE2BAvailability().available && await hasRemoteRuntimeLease(pid))) {
+          throw new SandboxChangeError("أوقف تشغيل المشروع قبل اعتماد التغييرات أو استعادتها.");
+        }
         const rollback = action === "rollback";
         const files = change.files.map((file: any) => file.toObject ? file.toObject() : file) as ChangeFile[];
         assertChangeFilesMatch(pid, files, rollback);

@@ -17,6 +17,7 @@ const ALWAYS_EXTERNAL = [
   "passkit-generator",          // ESM-only — must stay external in CJS bundle
   "@whiskeysockets/baileys",    // ESM-only — WhatsApp client
   "sharp",                      // native binary — cannot be bundled into CJS; leave as require()
+  "e2b",                        // remote execution SDK loaded as real ESM
 ];
 
 async function buildAll() {

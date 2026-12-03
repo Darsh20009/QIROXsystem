@@ -10,6 +10,8 @@ import { rewriteSandboxPreviewPath } from "./sandbox-preview-path";
 import { canAccessSandboxProject } from "./sandbox-access";
 import { registerSandboxReviewRoutes } from "./sandbox-review-routes";
 import { assertSandboxNotChanging } from "./sandbox-changes";
+import { registerE2BRuntimeRoutes } from "./sandbox-e2b-routes";
+import { createPrivatePreviewProxy } from "./sandbox-e2b-preview";
 
 const ENC_KEY_RAW = process.env.SANDBOX_ENC_KEY;
 if (!ENC_KEY_RAW) {
@@ -33,7 +35,7 @@ function verifyPreviewToken(token: string): { userId: string; projectId: string 
   try {
     const payload = Buffer.from(parts[0], "base64url").toString("utf8");
     const hmac = crypto.createHmac("sha256", PREVIEW_SIGNING_KEY).update(payload).digest("hex");
-    if (hmac !== parts[1]) return null;
+    if (hmac.length !== parts[1].length || !crypto.timingSafeEqual(Buffer.from(hmac), Buffer.from(parts[1]))) return null;
     const data = JSON.parse(payload);
     if (data.exp < Date.now()) return null;
     return { userId: data.userId, projectId: data.projectId };
@@ -439,6 +441,16 @@ function invalidateProxy(projectId: string, port: number): void {
 
 export function registerSandboxRoutes(app: Express, httpServer?: HttpServer): void {
   registerSandboxReviewRoutes(app, requireProjectAccess);
+  registerE2BRuntimeRoutes(app, requireProjectAccess, async (projectId) => {
+    const { SandboxEnvVarModel } = await import("./models/sandbox");
+    const variables: Record<string, string> = {};
+    for (const doc of await SandboxEnvVarModel.find({ projectId }).lean() as any[]) {
+      // Fail explicitly, rather than running against an accidentally missing
+      // database variable because its encryption key no longer matches.
+      variables[doc.key] = decrypt(doc.value, doc.iv);
+    }
+    return variables;
+  });
 
   // All local customer-code execution is refused until a separately isolated
   // execution service is connected. Do not mistake command filtering for
@@ -1857,7 +1869,8 @@ ${activeMode === "edit" ? "المطلوب تعديل الكود الموجود �
        const { sandboxPreviewCookie } = await import("./sandbox-preview-cookie");
        const grant = verifyPreviewToken(String(req.query.token || "")) || verifyPreviewToken(sandboxPreviewCookie(req.headers.cookie, String(project._id)));
        const hasGrant = grant?.projectId === String(project._id);
-       if (!project.isPublic && !isOwner && !isAdmin && !hasGrant) {
+       // A runtime preview is always private, even for a public project record.
+       if (!isOwner && !isAdmin && !hasGrant) {
         return res.status(403).send("غير مصرّح");
       }
        res.setHeader("Referrer-Policy", "no-referrer");
@@ -1869,8 +1882,20 @@ ${activeMode === "edit" ? "المطلوب تعديل الكود الموجود �
          });
        }
 
-      const hasScopedPreviewBase = Boolean(project.sourceProjectId && project.sourceOrderId);
-      const proxy = getOrCreateProxy(project.port, String(project._id), false, hasScopedPreviewBase);
+      const { e2bRuntime } = await import("./sandbox-e2b");
+      const remote = await e2bRuntime.preview(String(project._id));
+      const hasScopedPreviewBase = Boolean(project.sourceProjectId && project.sourceOrderId)
+        || /^(?:npx\s+)?vite\b/.test(String(project.startCmd || ""));
+      // Do not forward QIROX's signed query grant to project code.
+      if (verifyPreviewToken(String(req.query.token || ""))) {
+        const clean = new URL(req.url, "http://preview.invalid");
+        clean.searchParams.delete("token");
+        req.url = clean.pathname + clean.search;
+      }
+      const proxy = createPrivatePreviewProxy({
+        projectId: String(project._id), target: remote.url, token: remote.token,
+        origin: `${req.protocol}://${req.get("host")}`, preserveBasePath: hasScopedPreviewBase,
+      });
       proxy(req, res, next);
     } catch {
       res.status(500).send("خطأ في البروكسي");
@@ -1981,7 +2006,7 @@ ${activeMode === "edit" ? "المطلوب تعديل الكود الموجود �
           const project = await SandboxProjectModel.findById(projectId);
           if (!project || !project.port) { socket.destroy(); return; }
 
-          if (!project.isPublic) {
+          {
             const token = new URL(req.url, "http://localhost").searchParams.get("token");
             // Vite uses its own query token. The parent's signed grant is in an
             // HttpOnly cookie scoped to this preview, including WebSocket requests.
@@ -2000,8 +2025,18 @@ ${activeMode === "edit" ? "المطلوب تعديل الكود الموجود �
             if (!isOwner && !isAdmin) { socket.destroy(); return; }
           }
 
-          const hasScopedPreviewBase = Boolean(project.sourceProjectId && project.sourceOrderId);
-          const proxy = getOrCreateProxy(project.port, String(project._id), true, hasScopedPreviewBase);
+          const { e2bRuntime } = await import("./sandbox-e2b");
+          const remote = await e2bRuntime.preview(String(project._id));
+          const hasScopedPreviewBase = Boolean(project.sourceProjectId && project.sourceOrderId)
+            || /^(?:npx\s+)?vite\b/.test(String(project.startCmd || ""));
+          const clean = new URL(req.url, "http://preview.invalid");
+          if (verifyPreviewToken(clean.searchParams.get("token") || "")) clean.searchParams.delete("token");
+          req.url = clean.pathname + clean.search;
+          const proto = req.headers["x-forwarded-proto"] === "http" ? "http" : "https";
+          const proxy = createPrivatePreviewProxy({
+            projectId: String(project._id), target: remote.url, token: remote.token,
+            origin: `${proto}://${req.headers.host}`, preserveBasePath: hasScopedPreviewBase,
+          });
           (proxy as any).upgrade(req, socket, head);
         } catch {
           socket.destroy();

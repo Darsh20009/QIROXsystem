@@ -1040,6 +1040,7 @@ export function SandboxIDE({ projectId, adminOrderId }: SandboxIDEProps) {
                     src={`/sandbox/${projectId}/preview/?token=${encodeURIComponent(previewToken)}`}
                     className="flex-1 w-full bg-white"
                     title="Preview"
+                    sandbox="allow-scripts"
                      onLoad={installPreviewSelection}
                   />
                 ) : (
