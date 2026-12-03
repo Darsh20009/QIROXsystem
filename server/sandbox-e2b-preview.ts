@@ -8,23 +8,23 @@ export function privatePreviewHeaders(origin: string, projectId: string) {
     // The sandbox directive also protects a preview opened in a new tab.
     // Never grant allow-same-origin: customer JS must not become QIROX JS.
     "content-security-policy": [
-      "sandbox allow-scripts",
+      "sandbox allow-scripts allow-forms",
       "default-src 'none'",
       `script-src 'unsafe-inline' 'unsafe-eval' ${prefix}`,
       `style-src 'unsafe-inline' ${prefix}`,
       `img-src data: blob: ${prefix}`,
       `font-src data: ${prefix}`,
       `connect-src ${prefix} ${websocket}`,
-      "object-src 'none'", "base-uri 'none'", "form-action 'none'",
+      "object-src 'none'", "base-uri 'none'", `form-action ${prefix}`,
       "frame-ancestors 'self'",
     ].join("; "),
     "referrer-policy": "no-referrer",
     "cache-control": "private, no-store",
     "x-content-type-options": "nosniff",
-    "access-control-allow-origin": "*",
   };
 }
 
+const previewProxies = new Map<string, ReturnType<typeof createProxyMiddleware>>();
 export function createPrivatePreviewProxy(options: {
   projectId: string; target: string; token: string; origin: string; preserveBasePath: boolean;
 }) {
@@ -43,16 +43,21 @@ export function createPrivatePreviewProxy(options: {
     proxyReq.setHeader("e2b-traffic-access-token", options.token);
     // Keep the private provider credential server-side on both HTTP and WS.
   };
-  return createProxyMiddleware({
+  const cacheKey = `${options.projectId}:${options.target}:${options.preserveBasePath ? "base" : "root"}`;
+  const cached = previewProxies.get(cacheKey);
+  if (cached) return cached;
+  const proxy = createProxyMiddleware({
     target: options.target, changeOrigin: true, xfwd: false,
     ws: false, // Only the separately authorized upgrade handler may proxy WS.
+    timeout: 35_000,
+    proxyTimeout: 30_000,
     pathRewrite: p => rewriteSandboxPreviewPath(p, options.projectId, options.preserveBasePath),
     on: {
       proxyReq: scrubRequest,
       proxyReqWs: scrubRequest,
       proxyRes(proxyRes) {
         for (const key of [
-          "set-cookie", "www-authenticate", "refresh", "access-control-allow-credentials",
+          "set-cookie", "www-authenticate", "refresh", "x-frame-options", "access-control-allow-credentials",
           "content-security-policy-report-only", "report-to", "reporting-endpoints",
           "clear-site-data", "service-worker-allowed", "access-control-expose-headers",
         ]) delete proxyRes.headers[key];
@@ -66,4 +71,7 @@ export function createPrivatePreviewProxy(options: {
       },
     },
   });
+  if (previewProxies.size >= 20) previewProxies.clear();
+  previewProxies.set(cacheKey, proxy);
+  return proxy;
 }

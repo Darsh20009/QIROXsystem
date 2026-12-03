@@ -143,6 +143,9 @@ export class FeatureFlagEngine {
     // AI review remains opt-in until signed-in QA approves the new interface.
     // Disabling it must never restore unsafe same-user execution.
     [FeatureFlag.QIROX_BUILD_REVIEW_V2, false],
+    // Remote execution has external usage costs; keep explicitly off until
+    // the owner authorizes the isolated trial.
+    [FeatureFlag.QIROX_BUILD_E2B_V2, false],
 
     // Role-based daily brief — off until QA enables it.
     [FeatureFlag.DAILY_ROLE_BRIEF,     false],

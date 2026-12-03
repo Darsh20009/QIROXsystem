@@ -35,11 +35,13 @@ export interface RemoteSandbox {
 export interface RemoteProvider {
   create(lease: RemoteLease): Promise<RemoteSandbox>;
   connect(lease: RemoteLease): Promise<RemoteSandbox>;
+  kill(lease: RemoteLease, sandbox?: RemoteSandbox): Promise<void>;
 }
 type Output = (ownerId: string, projectId: string, stream: "stdout" | "stderr", text: string) => void;
 
 /** No child_process, host shell, or host-environment fallback exists here. */
 export class E2BRuntime {
+  private readonly destroying = new Map<string, Promise<void>>();
   constructor(
     private readonly store: RemoteLeaseStore,
     private readonly provider: RemoteProvider,
@@ -85,8 +87,17 @@ export class E2BRuntime {
   }
 
   private async destroy(lease: RemoteLease, sandbox: RemoteSandbox) {
-    await sandbox.kill(); // A failed kill MUST NOT free the global capacity slot.
-    await this.store.release(lease);
+    let cleanup = this.destroying.get(lease.leaseId);
+    if (!cleanup) {
+      cleanup = (async () => {
+        // A failed kill MUST NOT free the global capacity slot.
+        await this.provider.kill(lease, sandbox);
+        await this.store.release(lease);
+      })();
+      this.destroying.set(lease.leaseId, cleanup);
+    }
+    try { await cleanup; }
+    finally { if (this.destroying.get(lease.leaseId) === cleanup) this.destroying.delete(lease.leaseId); }
   }
 
   private output(lease: RemoteLease, env: Record<string, string>, sandbox: RemoteSandbox) {
@@ -213,7 +224,7 @@ export class E2BRuntime {
     const lease = await this.store.get(projectId);
     if (!lease) return;
     if (!lease.sandboxId) throw new RemoteExecutionError("يجري إنشاء المساحة؛ سيوقفها حد المزود إذا تعذر الاتصال بها.");
-    await this.destroy(lease, await this.provider.connect(lease));
+    await this.destroy(lease, { id: lease.sandboxId } as RemoteSandbox);
   }
 
   async status(projectId: string) {

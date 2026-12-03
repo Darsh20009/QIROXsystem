@@ -323,7 +323,10 @@ export function SandboxIDE({ projectId, adminOrderId }: SandboxIDEProps) {
     refetchInterval: 2000,
     staleTime: 0,
   });
-  const { data: executionAvailability } = useQuery<{ available: boolean; message: string }>({
+  const { data: executionAvailability } = useQuery<{
+    available: boolean; configured?: boolean; provider?: string; message: string;
+    limitsEnforced?: boolean; trialProfile?: { timeoutMs: number; concurrentSandboxes: number; offline: boolean };
+  }>({
     queryKey: ["/api/sandbox/projects", projectId, "execution"],
     queryFn: async () => {
       const response = await apiRequest("GET", `/api/sandbox/projects/${projectId}/execution`);
@@ -1181,7 +1184,18 @@ export function SandboxIDE({ projectId, adminOrderId }: SandboxIDEProps) {
                 <TabsContent value="ai" className="m-0 min-h-0 flex-1 overflow-hidden data-[state=active]:flex data-[state=active]:flex-col">
                   {executionAvailability?.available === false && (
                     <p role="status" className="border-b border-amber-500/30 bg-amber-500/5 p-3 text-xs leading-5 text-foreground">
-                      {ar ? executionAvailability.message : "Run and build are safely paused until an isolated execution service is connected. Editing and reviewed AI changes remain available."}
+                      {ar
+                        ? executionAvailability.message
+                        : executionAvailability.configured
+                          ? "E2B is connected. Run/build remain paused until you approve a two-minute, offline, single-workspace trial."
+                          : "Run and build are safely paused until an isolated execution service is connected. Editing and reviewed AI changes remain available."}
+                    </p>
+                  )}
+                  {executionAvailability?.available && executionAvailability.trialProfile && (
+                    <p role="status" className="border-b border-amber-500/30 bg-amber-500/5 p-3 text-xs leading-5 text-foreground">
+                      {ar
+                        ? "تشغيل تجريبي قصير: مساحة واحدة، دقيقتان كحد أقصى، والإنترنت مغلق. ملفات المشروع تُرسل إلى خدمة التشغيل عند البدء؛ تغييرات الملفات المحفوظة تحتاج إعادة تشغيل للظهور."
+                        : "Short trial: one workspace, at most two minutes, with internet disabled. Project files are sent to the execution provider when you start; saved edits require a restart to appear."}
                     </p>
                   )}
                   <div className="min-h-0 flex-1 overflow-hidden">

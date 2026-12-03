@@ -17,7 +17,9 @@ const SLOT_ID = "trial-0";
 
 export function getE2BAvailability() {
   const configured = Boolean(process.env.E2B_API_KEY);
-  const enabled = getFlags().isEnabled(FeatureFlag.QIROX_BUILD_E2B_V2);
+  let enabled = false;
+  try { enabled = getFlags().isEnabled(FeatureFlag.QIROX_BUILD_E2B_V2); }
+  catch { /* Infrastructure is not ready: remain safely disabled. */ }
   return {
     available: configured && enabled,
     configured,
@@ -37,7 +39,7 @@ export function getE2BAvailability() {
 const store: RemoteLeaseStore = {
   async reserve(lease) {
     try {
-      return Boolean(await Slot.findOneAndUpdate(
+      return Boolean(await (Slot as any).findOneAndUpdate(
         { _id: SLOT_ID, expiresAt: { $lte: Date.now() } },
         { $set: { ...lease, sandboxId: "", busyCommand: "", pid: null } },
         { upsert: true, new: true },
@@ -48,7 +50,7 @@ const store: RemoteLeaseStore = {
     }
   },
   async get(projectId) {
-    const entry = await Slot.findOne({ _id: SLOT_ID, projectId, expiresAt: { $gt: Date.now() } }).lean();
+    const entry = await (Slot as any).findOne({ _id: SLOT_ID, projectId, expiresAt: { $gt: Date.now() } }).lean();
     return entry as unknown as RemoteLease | null;
   },
   async save(lease) {
@@ -134,6 +136,7 @@ function wrapSandbox(sandbox: Sandbox): RemoteSandbox {
   };
 }
 
+const liveSandboxes = new Map<string, Sandbox>();
 const provider: RemoteProvider = {
   async create(lease) {
     const { Sandbox } = await loadSDK();
@@ -142,15 +145,22 @@ const provider: RemoteProvider = {
       // Explicit settings, independent of project defaults or SDK age.
       timeoutMs: E2B_TRIAL.timeoutMs,
       apiHeaders: { "Idempotency-Key": lease.leaseId },
-      network: { allowPublicTraffic: false, denyOut: ["0.0.0.0/0"], allowOut: [] },
+      network: {
+        allowPublicTraffic: false, denyOut: ["0.0.0.0/0"], allowOut: [],
+        maskRequestHost: `localhost:${E2B_TRIAL.port}`,
+      },
       lifecycle: { onTimeout: "kill", autoResume: false },
       metadata: { qiroxLease: lease.leaseId, qiroxProject: lease.projectId },
     };
-    return wrapSandbox(await Sandbox.create("base", opts));
+    const sandbox = await Sandbox.create("base", opts);
+    liveSandboxes.set(lease.sandboxId || sandbox.sandboxId, sandbox);
+    return wrapSandbox(sandbox);
   },
   async connect(lease) {
-    const { Sandbox } = await loadSDK();
     if (!lease.sandboxId) throw new RemoteExecutionError("المساحة لم تجهز بعد.");
+    const cached = liveSandboxes.get(lease.sandboxId);
+    if (cached) return wrapSandbox(cached);
+    const { Sandbox } = await loadSDK();
     const opts = connectionOptions();
     // Check state first: connect must not resume a paused/billable workload.
     const info = await Sandbox.getInfo(lease.sandboxId, opts);
@@ -158,7 +168,20 @@ const provider: RemoteProvider = {
       || info.metadata?.qiroxProject !== lease.projectId) {
       throw new RemoteExecutionError("انتهت جلسة التشغيل أو لا تطابق المشروع.", 410);
     }
-    return wrapSandbox(await Sandbox.connect(lease.sandboxId, opts));
+    const sandbox = await Sandbox.connect(lease.sandboxId, opts);
+    liveSandboxes.set(lease.sandboxId, sandbox);
+    return wrapSandbox(sandbox);
+  },
+  async kill(lease) {
+    if (!lease.sandboxId) return;
+    const { Sandbox, SandboxNotFoundError } = await loadSDK();
+    try {
+      await Sandbox.kill(lease.sandboxId, { ...connectionOptions(), requestTimeoutMs: 10_000 });
+    } catch (error: any) {
+      if (!(error instanceof SandboxNotFoundError)) throw error;
+    } finally {
+      liveSandboxes.delete(lease.sandboxId);
+    }
   },
 };
 

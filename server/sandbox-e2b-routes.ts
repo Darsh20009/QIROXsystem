@@ -31,7 +31,7 @@ export function registerE2BRuntimeRoutes(
             return next();
           }
           await e2bRuntime.stop(id);
-          await SandboxProjectModel.findByIdAndUpdate(id, { status: "stopped", port: null, lastStoppedAt: new Date() });
+          await (SandboxProjectModel as any).findByIdAndUpdate(id, { status: "stopped", port: null, lastStoppedAt: new Date() });
           return res.json({ success: true });
         }
         const env = await readEnvironment(ctx.project._id);
@@ -47,7 +47,7 @@ export function registerE2BRuntimeRoutes(
             env,
           });
           try {
-            await SandboxProjectModel.findByIdAndUpdate(id, { status: "running", port: result.port, lastStartedAt: new Date() });
+            await (SandboxProjectModel as any).findByIdAndUpdate(id, { status: "running", port: result.port, lastStartedAt: new Date() });
           } catch (error) {
             await e2bRuntime.stop(id);
             throw error;

@@ -42,7 +42,10 @@ test("sandbox execution APIs fail closed and keep actual project authorization",
       assert.equal((await call(route, new mongoose.Types.ObjectId().toString())).status, 403);
       const authorized = await call(route);
       assert.equal(authorized.status, 503);
-      assert.equal(authorized.body.execution.code, "ISOLATED_RUNNER_REQUIRED");
+      assert.ok([
+        "ISOLATED_RUNNER_REQUIRED",
+        "E2B_TRIAL_APPROVAL_REQUIRED",
+      ].includes(authorized.body.execution.code));
     }
     assert.equal((await call(`/api/sandbox/${id}/ai/agent`)).status, 503);
     assert.equal((await call(`/api/sandbox/${id}/ai/generate`)).status, 409);

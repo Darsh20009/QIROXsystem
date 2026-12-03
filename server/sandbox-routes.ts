@@ -1887,11 +1887,9 @@ ${activeMode === "edit" ? "المطلوب تعديل الكود الموجود �
       const hasScopedPreviewBase = Boolean(project.sourceProjectId && project.sourceOrderId)
         || /^(?:npx\s+)?vite\b/.test(String(project.startCmd || ""));
       // Do not forward QIROX's signed query grant to project code.
-      if (verifyPreviewToken(String(req.query.token || ""))) {
-        const clean = new URL(req.url, "http://preview.invalid");
-        clean.searchParams.delete("token");
-        req.url = clean.pathname + clean.search;
-      }
+      const clean = new URL(req.url, "http://preview.invalid");
+      clean.searchParams.delete("token");
+      req.url = clean.pathname + clean.search;
       const proxy = createPrivatePreviewProxy({
         projectId: String(project._id), target: remote.url, token: remote.token,
         origin: `${req.protocol}://${req.get("host")}`, preserveBasePath: hasScopedPreviewBase,
@@ -2030,7 +2028,7 @@ ${activeMode === "edit" ? "المطلوب تعديل الكود الموجود �
           const hasScopedPreviewBase = Boolean(project.sourceProjectId && project.sourceOrderId)
             || /^(?:npx\s+)?vite\b/.test(String(project.startCmd || ""));
           const clean = new URL(req.url, "http://preview.invalid");
-          if (verifyPreviewToken(clean.searchParams.get("token") || "")) clean.searchParams.delete("token");
+          clean.searchParams.delete("token");
           req.url = clean.pathname + clean.search;
           const proto = req.headers["x-forwarded-proto"] === "http" ? "http" : "https";
           const proxy = createPrivatePreviewProxy({

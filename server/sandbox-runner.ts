@@ -94,7 +94,7 @@ export function spawnSandboxCommand(
 export class SandboxExecutionUnavailableError extends Error {
   readonly status = 503;
   constructor() {
-    super("التشغيل والبناء متوقفان بأمان: لم تُربط خدمة تشغيل معزولة بعد. يمكنك تحرير الملفات ومراجعة تغييرات الذكاء الاصطناعي وحفظها.");
+    super("التشغيل والبناء متوقفان بأمان حتى تتوفر خدمة تشغيل معزولة وموافقة التفعيل. يمكنك تحرير الملفات ومراجعة تغييرات الذكاء الاصطناعي وحفظها.");
   }
 }
 
