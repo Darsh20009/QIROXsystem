@@ -68,6 +68,7 @@ export const FeatureFlag = {
 
   // ── QIROX Build lifecycle ──────────────────────────────────────────────────
   QIROX_BUILD_V1:           "FEATURE_QIROX_BUILD_V1",
+  QIROX_BUILD_REVIEW_V2:    "FEATURE_QIROX_BUILD_REVIEW_V2",
 
   // ── Role-based daily AI brief ─────────────────────────────────────────────
   DAILY_ROLE_BRIEF:         "FEATURE_DAILY_ROLE_BRIEF",
@@ -138,6 +139,9 @@ export class FeatureFlagEngine {
 
     // QIROX Build uses existing workspace, GitHub, and deployment services.
     [FeatureFlag.QIROX_BUILD_V1,       true],
+    // AI file edits are reviewed before being applied. Disable to roll back to
+    // the unchanged legacy agent endpoint while retaining the isolated runner.
+    [FeatureFlag.QIROX_BUILD_REVIEW_V2, true],
 
     // Role-based daily brief — off until QA enables it.
     [FeatureFlag.DAILY_ROLE_BRIEF,     false],

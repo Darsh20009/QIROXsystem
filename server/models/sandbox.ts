@@ -52,6 +52,37 @@ const sandboxFileSchema = new mongoose.Schema({
 sandboxFileSchema.index({ projectId: 1, path: 1 }, { unique: true });
 export const SandboxFileModel = mongoose.models.SandboxFile || mongoose.model("SandboxFile", sandboxFileSchema);
 
+const sandboxAgentChangeSetSchema = new mongoose.Schema({
+  projectId: { type: mongoose.Schema.Types.ObjectId, ref: "SandboxProject", required: true, index: true },
+  ownerId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true, index: true },
+  status: {
+    type: String,
+    enum: ["pending", "applying", "applied", "rolled_back", "discarded", "apply_failed"],
+    default: "pending",
+    index: true,
+  },
+  summary: { type: String, default: "", maxlength: 1_000 },
+  files: [{
+    _id: false,
+    path: { type: String, required: true },
+    beforeExists: { type: Boolean, required: true },
+    beforeContent: { type: String, default: "" },
+    proposedContent: { type: String, required: true },
+    beforeHash: { type: String, required: true },
+    appliedHash: { type: String, default: "" },
+  }],
+  commands: { type: [String], default: [] },
+  config: { type: mongoose.Schema.Types.Mixed, default: {} },
+  originalConfig: { type: mongoose.Schema.Types.Mixed, default: {} },
+  appliedAt: { type: Date, default: null },
+  rolledBackAt: { type: Date, default: null },
+  applyError: { type: String, default: "", maxlength: 1_000 },
+}, { timestamps: true });
+sandboxAgentChangeSetSchema.index({ projectId: 1, createdAt: -1 });
+sandboxAgentChangeSetSchema.index({ projectId: 1, status: 1, createdAt: -1 });
+export const SandboxAgentChangeSetModel = mongoose.models.SandboxAgentChangeSet
+  || mongoose.model("SandboxAgentChangeSet", sandboxAgentChangeSetSchema);
+
 const sandboxDeploymentSchema = new mongoose.Schema({
   projectId:  { type: mongoose.Schema.Types.ObjectId, ref: "SandboxProject", required: true, index: true },
   deployedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
