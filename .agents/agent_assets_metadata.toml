@@ -49,3 +49,17 @@ mtime_ms = 1796152503673
 storage_uri = "gcs://replit-rams-assets-pike/rams/assets/repl:eb904371-4665-4714-a996-e9c32d96bf7e/64024787-36d3-465e-8f9b-9ce2e4137aa6/b931c301-a087-4797-b9d1-18a05b99582b"
 storage_version_token = "1796152527084714"
 content_type = "text/csv"
+
+[[outputs]]
+id = "bH9Pm18ctEotf4dFQ71AK"
+uri = "file://docs/qirox-build-replit-feature-inventory.md"
+type = "text"
+title = "مقارنة ميزات Replit وQIROX Build"
+description = "مصفوفة عربية للميزات الحالية والفجوات وخارطة أولويات آمنة، مع روابط وثائق Replit الرسمية."
+logical_id = "1c17fbc7-3e3e-4c5d-b1d5-bb6b36d6e734"
+content_hash = "sha256:0b4d582273a7bd1a03a3c2bfe747c1d317a92285881aca91b37052509021e603"
+size = 23251
+mtime_ms = 1796305125610
+storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:a2083f7b-2a3c-4ca7-b2b5-0630676f66db/1c17fbc7-3e3e-4c5d-b1d5-bb6b36d6e734/2b0e8c9b-2568-474c-81db-48bff2d66d92"
+storage_version_token = "1796305176700704"
+content_type = "text/markdown"
