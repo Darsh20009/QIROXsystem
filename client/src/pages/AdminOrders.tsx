@@ -28,6 +28,11 @@ import { SaasProjectBuilderPanel } from "@/components/SaasProjectBuilderPanel";
 import { ProjectQuickManagementPanel } from "@/components/ProjectQuickManagementPanel";
 import { ProjectRepositoryName } from "@/components/ProjectRepositoryName";
 import { HistoricalProjectsSection } from "@/components/HistoricalProjectsSection";
+import {
+  fetchHistoricalProjects,
+  HISTORICAL_PROJECTS_QUERY_KEY,
+  type HistoricalProjectsResponse,
+} from "@/components/historical-projects";
 import type { Partner } from "@shared/schema";
 import { findPartnerForProject, getPartnerLogoPresentation } from "@/lib/partner-logo";
 
@@ -256,6 +261,16 @@ export default function AdminOrders() {
 
   const { data: orders, isLoading } = useQuery<OrderData[]>({
     queryKey: ["/api/admin/orders"]
+  });
+
+  const {
+    data: completedProjectsData,
+    isError: completedProjectsError,
+  } = useQuery<HistoricalProjectsResponse>({
+    queryKey: [...HISTORICAL_PROJECTS_QUERY_KEY, "/api/admin/projects/historical"],
+    queryFn: () => fetchHistoricalProjects("/api/admin/projects/historical"),
+    enabled: canSeeFinance,
+    retry: false,
   });
 
   const { data: partners = [] } = useQuery<Partner[]>({
@@ -1052,6 +1067,19 @@ export default function AdminOrders() {
     if (isLimitedRole) return getOrderAssigneeIds(o).includes(String(myId));
     return true;
   }) || [];
+  const filteredCompletedProjects = (completedProjectsData?.records || []).filter((record) => {
+    if (filterStatus !== "all" && filterStatus !== "completed") return false;
+    // The source dates do not have a year, so they cannot be matched safely
+    // against the date range filters.
+    if (filterDateFrom || filterDateTo) return false;
+    if (filterAssignee === "unassigned") return !record.assignedLabel;
+    if (filterAssignee !== "all") {
+      const employee = employees?.find((item) => String(item.id) === filterAssignee);
+      return Boolean(employee?.fullName && record.assignedLabel.toLocaleLowerCase().includes(employee.fullName.toLocaleLowerCase()));
+    }
+    return true;
+  });
+  const visibleProjectCount = filteredOrders.length + filteredCompletedProjects.length;
 
   if (isLoading) {
     return (
@@ -1123,12 +1151,6 @@ export default function AdminOrders() {
         </div>
       </div>
 
-      {canSeeFinance && (
-        <HistoricalProjectsSection
-          canEdit={["admin", "manager", "owner"].includes(currentUser?.role || "")}
-        />
-      )}
-
       {/* Stats Row */}
       <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
         {[
@@ -1145,7 +1167,10 @@ export default function AdminOrders() {
             data-testid={`filter-stat-${stat.key}`}
           >
             <div className={`w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 ${stat.color}`}>
-              <span className="text-sm font-bold">{orders?.filter(o => o.status === stat.key).length || 0}</span>
+              <span className="text-sm font-bold">
+                {(orders?.filter(o => o.status === stat.key).length || 0)
+                  + (stat.key === "completed" ? (completedProjectsData?.records.filter((record) => record.deliveryStatus === "completed").length || 0) : 0)}
+              </span>
             </div>
             <p className="text-xs text-black/50 font-medium">{stat.label}</p>
           </button>
@@ -1153,7 +1178,12 @@ export default function AdminOrders() {
       </div>
 
       {/* Orders Table */}
-      <div className="border border-black/[0.06] bg-white rounded-2xl overflow-hidden">
+      {canSeeFinance && completedProjectsError && (
+        <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-800">
+          {L ? "تعذر تحميل المشاريع المكتملة داخل الجدول." : "Completed projects could not be loaded into the table."}
+        </p>
+      )}
+      <div id="project-orders-table" className="border border-black/[0.06] bg-white rounded-2xl overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full">
             <thead>
@@ -1295,7 +1325,16 @@ export default function AdminOrders() {
                   </tr>
                 );
               })}
-              {filteredOrders.length === 0 && (
+              {canSeeFinance && (
+                <HistoricalProjectsSection
+                  variant="tableRows"
+                  endpoint="/api/admin/projects/historical"
+                  recordsOverride={filteredCompletedProjects}
+                  canEdit={["admin", "manager", "owner"].includes(currentUser?.role || "")}
+                  canManageProjectSubscriptions={canManageProjectSubscriptions}
+                />
+              )}
+              {visibleProjectCount === 0 && (
                 <tr>
                    <td colSpan={canSeeFinance ? (canManageProjectSubscriptions ? 8 : 7) : (canManageProjectSubscriptions ? 7 : 6)} className="p-12 text-center text-black/30">
                     <FileText className="w-10 h-10 mx-auto mb-3 text-black/10" />

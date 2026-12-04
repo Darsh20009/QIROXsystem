@@ -21,7 +21,13 @@ import {
   type HistoricalProjectsResponse,
 } from "@/components/historical-projects";
 
-type Props = { endpoint?: string; canEdit?: boolean };
+type Props = {
+  endpoint?: string;
+  canEdit?: boolean;
+  canManageProjectSubscriptions?: boolean;
+  variant?: "section" | "tableRows";
+  recordsOverride?: HistoricalProjectRecord[];
+};
 
 type EditForm = {
   projectName: string;
@@ -55,7 +61,13 @@ function LoadingRows() {
   </div>;
 }
 
-export function HistoricalProjectsSection({ endpoint = "/api/admin/projects/historical", canEdit = false }: Props) {
+export function HistoricalProjectsSection({
+  endpoint = "/api/admin/projects/historical",
+  canEdit = false,
+  canManageProjectSubscriptions = false,
+  variant = "section",
+  recordsOverride,
+}: Props) {
   const { lang, dir } = useI18n();
   const L = lang === "ar";
   const queryClient = useQueryClient();
@@ -128,11 +140,12 @@ export function HistoricalProjectsSection({ endpoint = "/api/admin/projects/hist
   };
   useEffect(() => {
     if (new URLSearchParams(window.location.search).get("tab") === "historical") {
-      document.getElementById("historical-projects")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      document.getElementById(variant === "tableRows" ? "project-orders-table" : "historical-projects")
+        ?.scrollIntoView({ behavior: "smooth", block: "start" });
     }
-  }, []);
+  }, [variant]);
 
-  const records = useMemo(() => {
+  const searchResults = useMemo(() => {
     const needle = search.trim().toLocaleLowerCase();
     if (!needle) return data?.records || [];
     return (data?.records || []).filter((record) =>
@@ -140,6 +153,118 @@ export function HistoricalProjectsSection({ endpoint = "/api/admin/projects/hist
         .some((value) => value?.toLocaleLowerCase().includes(needle)),
     );
   }, [data?.records, search]);
+  const records = recordsOverride ?? searchResults;
+
+  const editorDialog = (
+    <Dialog
+      open={!!editingRecord}
+      onOpenChange={(open) => {
+        if (!open && !editMutation.isPending) setEditingRecord(null);
+      }}
+    >
+      <DialogContent dir={dir} className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>{L ? "تعديل بيانات المشروع" : "Edit project details"}</DialogTitle>
+          <DialogDescription>
+            {L
+              ? "تُحفظ التعديلات في قائمة المشاريع. لا تغيّر هذه البيانات تحصيلًا ماليًا أو اشتراكًا تجاريًا."
+              : "Changes are saved in the project list. They do not create a payment or a live subscription."}
+          </DialogDescription>
+        </DialogHeader>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <EditField label={L ? "اسم المشروع" : "Project name"} className="sm:col-span-2">
+            <Input value={editForm.projectName} maxLength={160} onChange={(event) => setEditForm((current) => ({ ...current, projectName: event.target.value }))} />
+          </EditField>
+          <EditField label={L ? "رمز المصدر" : "Source code"}>
+            <Input value={editForm.sourceCode} maxLength={40} onChange={(event) => setEditForm((current) => ({ ...current, sourceCode: event.target.value }))} />
+          </EditField>
+          <EditField label={L ? "نوع المشروع" : "Project type"}>
+            <Input value={editForm.projectType} maxLength={120} onChange={(event) => setEditForm((current) => ({ ...current, projectType: event.target.value }))} />
+          </EditField>
+          <EditField label={L ? "التفاصيل كما وردت" : "Source details"}>
+            <Input value={editForm.relatedLabel} maxLength={200} onChange={(event) => setEditForm((current) => ({ ...current, relatedLabel: event.target.value }))} />
+          </EditField>
+          <EditField label={L ? "المكلّفون كما وردوا" : "Assigned staff as listed"}>
+            <Input value={editForm.assignedLabel} maxLength={200} onChange={(event) => setEditForm((current) => ({ ...current, assignedLabel: event.target.value }))} />
+          </EditField>
+          <EditField label={L ? "قيمة العقد دون عملة" : "Contract amount (currency unknown)"}>
+            <Input inputMode="decimal" value={editForm.contractAmount} onChange={(event) => setEditForm((current) => ({ ...current, contractAmount: event.target.value }))} placeholder={L ? "اتركه فارغاً إن لم يُذكر" : "Leave blank if not provided"} />
+          </EditField>
+          <EditField label={L ? "التاريخ كما ورد دون إضافة سنة" : "Source date, without adding a year"}>
+            <Input value={editForm.sourceDateText} maxLength={80} onChange={(event) => setEditForm((current) => ({ ...current, sourceDateText: event.target.value }))} />
+          </EditField>
+          <EditField label={L ? "مدة الاشتراك بالأيام" : "Subscription duration in days"}>
+            <Input inputMode="numeric" value={editForm.durationDays} onChange={(event) => setEditForm((current) => ({ ...current, durationDays: event.target.value }))} placeholder={L ? "اختياري" : "Optional"} />
+          </EditField>
+          <EditField label={L ? "حالة الاشتراك المسجلة" : "Recorded subscription status"}>
+            <Select value={editForm.subscriptionStatus} onValueChange={(value: EditForm["subscriptionStatus"]) => setEditForm((current) => ({ ...current, subscriptionStatus: value }))}>
+              <SelectTrigger><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="active">{L ? "نشط وفق السجل" : "Active in record"}</SelectItem>
+                <SelectItem value="expired">{L ? "منتهٍ وفق السجل" : "Expired in record"}</SelectItem>
+                <SelectItem value="not_started">{L ? "لم يبدأ وفق السجل" : "Not started in record"}</SelectItem>
+                <SelectItem value="unknown">{L ? "غير محدد" : "Unspecified"}</SelectItem>
+              </SelectContent>
+            </Select>
+          </EditField>
+          <EditField label={L ? "تاريخ الانتهاء كما ورد بلا سنة" : "Recorded expiry text, without a year"} className="sm:col-span-2">
+            <Textarea value={editForm.subscriptionExpiryText} maxLength={80} onChange={(event) => setEditForm((current) => ({ ...current, subscriptionExpiryText: event.target.value }))} rows={2} />
+          </EditField>
+        </div>
+        {saveError && <p role="alert" className="rounded-xl bg-rose-50 px-3 py-2 text-sm text-rose-800">{saveError}</p>}
+        <div className="flex justify-end gap-2">
+          <Button variant="outline" onClick={() => setEditingRecord(null)} disabled={editMutation.isPending}>{L ? "إلغاء" : "Cancel"}</Button>
+          <Button onClick={() => editMutation.mutate()} disabled={editMutation.isPending} className="gap-2">
+            {editMutation.isPending ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+            {editMutation.isPending ? (L ? "جارٍ الحفظ" : "Saving") : (L ? "حفظ التعديلات" : "Save changes")}
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+
+  if (variant === "tableRows") {
+    return (
+      <>
+        {records.map((record) => (
+          <tr key={record.id} className="border-b border-black/[0.03] hover:bg-black/[0.02]" data-testid={`row-completed-project-${record.id}`}>
+            <td className="p-4">
+              <p className="text-sm font-mono font-bold text-black">{record.sourceCode ? `#${record.sourceCode}` : "—"}</p>
+            </td>
+            <td className="p-4">
+              <p className="text-sm font-semibold text-black">{record.projectName}</p>
+              <p className="mt-0.5 text-[10px] text-black/45">{record.projectType || "—"}{record.relatedLabel ? ` · ${record.relatedLabel}` : ""}</p>
+            </td>
+            {canManageProjectSubscriptions && (
+              <td className="p-4 align-top text-xs text-black/55">
+                <span>
+                  {record.subscriptionStatus === "active"
+                    ? (L ? "نشط في السجل" : "Active in source")
+                    : record.subscriptionStatus === "expired"
+                      ? (L ? "منتهٍ" : "Expired")
+                      : record.subscriptionStatus === "not_started"
+                        ? (L ? "لم يبدأ" : "Not started")
+                        : (L ? "غير محدد" : "Unspecified")}
+                </span>
+                {record.subscriptionExpiryText && <p className="mt-1 text-[10px] text-black/35">{L ? "الانتهاء كما ورد:" : "Expiry as listed:"} {record.subscriptionExpiryText}</p>}
+              </td>
+            )}
+            <td className="p-4"><span className="rounded-full border border-emerald-800/15 bg-emerald-50 px-2.5 py-1 text-xs text-emerald-800">{L ? "مكتمل" : "Completed"}</span></td>
+            <td className="p-4 text-xs text-black/55">{record.assignedLabel || (L ? "غير محدد" : "Unspecified")}</td>
+            <td className="p-4 text-sm font-semibold text-black/70">
+              {record.contractAmount === null ? "—" : record.contractAmount.toLocaleString()}
+              {record.contractAmount !== null && <p className="mt-0.5 text-[9px] font-normal text-black/35">{L ? "قيمة عقد · العملة غير محددة" : "Contract value · currency unknown"}</p>}
+            </td>
+            <td className="p-4 text-xs text-black/40">{record.sourceDateText || "—"}</td>
+            <td className="p-4 text-left">
+              {canEdit && <Button size="sm" variant="outline" className="h-8" onClick={() => openEditor(record)}>{L ? "تعديل" : "Edit"}</Button>}
+            </td>
+          </tr>
+        ))}
+        {editorDialog}
+      </>
+    );
+  }
 
   return (
     <section id="historical-projects" className="space-y-4" dir={dir} data-testid="historical-projects-section">
@@ -271,71 +396,7 @@ export function HistoricalProjectsSection({ endpoint = "/api/admin/projects/hist
         </div>
       </div>
 
-      <Dialog
-        open={!!editingRecord}
-        onOpenChange={(open) => {
-          if (!open && !editMutation.isPending) setEditingRecord(null);
-        }}
-      >
-        <DialogContent dir={dir} className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
-          <DialogHeader>
-            <DialogTitle>{L ? "تعديل بيانات المشروع" : "Edit project details"}</DialogTitle>
-            <DialogDescription>
-              {L
-                ? "تُحفظ التعديلات في قائمة المشاريع. لا تغيّر هذه البيانات تحصيلًا ماليًا أو اشتراكًا تجاريًا."
-                : "Changes are saved in the project list. They do not create a payment or a live subscription."}
-            </DialogDescription>
-          </DialogHeader>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <EditField label={L ? "اسم المشروع" : "Project name"} className="sm:col-span-2">
-              <Input value={editForm.projectName} maxLength={160} onChange={(event) => setEditForm((current) => ({ ...current, projectName: event.target.value }))} />
-            </EditField>
-            <EditField label={L ? "رمز المصدر" : "Source code"}>
-              <Input value={editForm.sourceCode} maxLength={40} onChange={(event) => setEditForm((current) => ({ ...current, sourceCode: event.target.value }))} />
-            </EditField>
-            <EditField label={L ? "نوع المشروع" : "Project type"}>
-              <Input value={editForm.projectType} maxLength={120} onChange={(event) => setEditForm((current) => ({ ...current, projectType: event.target.value }))} />
-            </EditField>
-            <EditField label={L ? "التفاصيل كما وردت" : "Source details"}>
-              <Input value={editForm.relatedLabel} maxLength={200} onChange={(event) => setEditForm((current) => ({ ...current, relatedLabel: event.target.value }))} />
-            </EditField>
-            <EditField label={L ? "المكلّفون كما وردوا" : "Assigned staff as listed"}>
-              <Input value={editForm.assignedLabel} maxLength={200} onChange={(event) => setEditForm((current) => ({ ...current, assignedLabel: event.target.value }))} />
-            </EditField>
-            <EditField label={L ? "قيمة العقد دون عملة" : "Contract amount (currency unknown)"}>
-              <Input inputMode="decimal" value={editForm.contractAmount} onChange={(event) => setEditForm((current) => ({ ...current, contractAmount: event.target.value }))} placeholder={L ? "اتركه فارغاً إن لم يُذكر" : "Leave blank if not provided"} />
-            </EditField>
-            <EditField label={L ? "التاريخ كما ورد دون إضافة سنة" : "Source date, without adding a year"}>
-              <Input value={editForm.sourceDateText} maxLength={80} onChange={(event) => setEditForm((current) => ({ ...current, sourceDateText: event.target.value }))} />
-            </EditField>
-            <EditField label={L ? "مدة الاشتراك بالأيام" : "Subscription duration in days"}>
-              <Input inputMode="numeric" value={editForm.durationDays} onChange={(event) => setEditForm((current) => ({ ...current, durationDays: event.target.value }))} placeholder={L ? "اختياري" : "Optional"} />
-            </EditField>
-            <EditField label={L ? "حالة الاشتراك المسجلة" : "Recorded subscription status"}>
-              <Select value={editForm.subscriptionStatus} onValueChange={(value: EditForm["subscriptionStatus"]) => setEditForm((current) => ({ ...current, subscriptionStatus: value }))}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="active">{L ? "نشط وفق السجل" : "Active in record"}</SelectItem>
-                  <SelectItem value="expired">{L ? "منتهٍ وفق السجل" : "Expired in record"}</SelectItem>
-                  <SelectItem value="not_started">{L ? "لم يبدأ وفق السجل" : "Not started in record"}</SelectItem>
-                  <SelectItem value="unknown">{L ? "غير محدد" : "Unspecified"}</SelectItem>
-                </SelectContent>
-              </Select>
-            </EditField>
-            <EditField label={L ? "تاريخ الانتهاء كما ورد بلا سنة" : "Recorded expiry text, without a year"} className="sm:col-span-2">
-              <Textarea value={editForm.subscriptionExpiryText} maxLength={80} onChange={(event) => setEditForm((current) => ({ ...current, subscriptionExpiryText: event.target.value }))} rows={2} />
-            </EditField>
-          </div>
-          {saveError && <p role="alert" className="rounded-xl bg-rose-50 px-3 py-2 text-sm text-rose-800">{saveError}</p>}
-          <div className="flex justify-end gap-2">
-            <Button variant="outline" onClick={() => setEditingRecord(null)} disabled={editMutation.isPending}>{L ? "إلغاء" : "Cancel"}</Button>
-            <Button onClick={() => editMutation.mutate()} disabled={editMutation.isPending} className="gap-2">
-              {editMutation.isPending ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-              {editMutation.isPending ? (L ? "جارٍ الحفظ" : "Saving") : (L ? "حفظ التعديلات" : "Save changes")}
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
+      {editorDialog}
     </section>
   );
 }
