@@ -1,0 +1,46 @@
+import mongoose from "mongoose";
+
+const legacyProjectArchiveSchema = new mongoose.Schema({
+  sourceKey: { type: String, required: true, unique: true },
+  sourceBatch: { type: String, required: true, index: true },
+  sourceOrdinal: { type: Number, required: true },
+  sourceCode: { type: String, default: "" },
+  projectName: { type: String, required: true },
+  projectType: { type: String, default: "" },
+  relatedLabel: { type: String, default: "" },
+  subscriptionText: { type: String, default: "" },
+  daysRemaining: { type: Number, default: null },
+  durationDays: { type: Number, default: null },
+  projectStage: { type: String, default: "" },
+  assignedLabel: { type: String, default: "" },
+  contractAmount: { type: Number, default: null, min: 0 },
+  sourceDateText: { type: String, default: "" },
+}, {
+  timestamps: true,
+  collection: "legacy_project_archive",
+});
+
+legacyProjectArchiveSchema.index(
+  { sourceKey: 1 },
+  { unique: true, name: "legacy_project_archive_source_key_uq" },
+);
+
+export const LegacyProjectArchiveModel = mongoose.models.LegacyProjectArchive
+  || mongoose.model("LegacyProjectArchive", legacyProjectArchiveSchema);
+
+export type LegacyProjectArchiveRecord = {
+  sourceKey: string;
+  sourceBatch: string;
+  sourceOrdinal: number;
+  sourceCode: string;
+  projectName: string;
+  projectType: string;
+  relatedLabel: string;
+  subscriptionText: string;
+  daysRemaining: number | null;
+  durationDays: number | null;
+  projectStage: string;
+  assignedLabel: string;
+  contractAmount: number | null;
+  sourceDateText: string;
+};

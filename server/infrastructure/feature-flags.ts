@@ -70,6 +70,7 @@ export const FeatureFlag = {
   QIROX_BUILD_V1:           "FEATURE_QIROX_BUILD_V1",
   QIROX_BUILD_REVIEW_V2:    "FEATURE_QIROX_BUILD_REVIEW_V2",
   QIROX_BUILD_E2B_V2:       "FEATURE_QIROX_BUILD_E2B_V2",
+  LEGACY_PROJECT_ARCHIVE_V1: "FEATURE_LEGACY_PROJECT_ARCHIVE_V1",
 
   // ── Role-based daily AI brief ─────────────────────────────────────────────
   DAILY_ROLE_BRIEF:         "FEATURE_DAILY_ROLE_BRIEF",
@@ -146,6 +147,7 @@ export class FeatureFlagEngine {
     // Remote execution has external usage costs; keep explicitly off until
     // the owner authorizes the isolated trial.
     [FeatureFlag.QIROX_BUILD_E2B_V2, false],
+    [FeatureFlag.LEGACY_PROJECT_ARCHIVE_V1, false],
 
     // Role-based daily brief — off until QA enables it.
     [FeatureFlag.DAILY_ROLE_BRIEF,     false],

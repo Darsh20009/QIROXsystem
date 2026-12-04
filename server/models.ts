@@ -22,3 +22,4 @@ export * from "./models/notification-delivery";
 export * from "./models/whatsapp";
 export * from "./models/project-integrations";
 export * from "./models/draft-projects";
+export * from "./models/legacy-project-archive";

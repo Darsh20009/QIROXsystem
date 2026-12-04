@@ -11,7 +11,7 @@ import { Badge } from "@/components/ui/badge";
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import {
-  Loader2, Wallet, TrendingUp, Users, CreditCard, Clock, Ban, Plus, Trash2,
+  Loader2, Wallet, TrendingUp, Users, CreditCard, Clock, Ban, Plus, Trash2, Archive,
   BarChart3, FileText, Building2, ShoppingBag, AlertCircle, CheckCircle, XCircle, Mail,
   TrendingDown, Percent, ChevronDown, ChevronUp, Search, Globe, Layers,
   UtensilsCrossed, GraduationCap, Heart, Coffee, Home, Dumbbell, ShoppingCart,
@@ -41,7 +41,7 @@ export default function AdminFinance() {
   const qc = useQueryClient();
   const currentMonth = new Date().toISOString().slice(0, 7);
   const [period, setPeriod] = useState<Period>("monthly");
-  const [activeTab, setActiveTab] = useState<"overview" | "projects" | "systems" | "ledger" | "profits" | "expenses" | "email" | "journal">("overview");
+  const [activeTab, setActiveTab] = useState<"overview" | "projects" | "systems" | "ledger" | "profits" | "expenses" | "email" | "journal" | "legacyArchive">("overview");
   const [expandedSegment, setExpandedSegment] = useState<string | null>(null);
   const [ledgerMonth, setLedgerMonth] = useState(currentMonth);
   const [quickExp, setQuickExp] = useState({ orderId: "", category: "other", description: "", amount: "" });
@@ -146,6 +146,36 @@ export default function AdminFinance() {
     queryKey: ["/api/admin/finance/projects-payments"],
     queryFn: async () => { const r = await fetch("/api/admin/finance/projects-payments", { credentials: "include" }); return r.json(); },
     enabled: activeTab === "projects" || activeTab === "systems",
+  });
+
+  const { data: legacyArchive } = useQuery<{
+    enabled: boolean;
+    recordCount: number;
+    pricedRecordCount: number;
+    missingContractAmountCount: number;
+    contractValueTotal: number;
+    records: Array<{
+      id: string;
+      sourceCode: string;
+      projectName: string;
+      projectType: string;
+      relatedLabel: string;
+      subscriptionText: string;
+      daysRemaining: number | null;
+      durationDays: number | null;
+      projectStage: string;
+      assignedLabel: string;
+      contractAmount: number | null;
+      sourceDateText: string;
+    }>;
+  }>({
+    queryKey: ["/api/admin/finance/legacy-project-archive"],
+    queryFn: async () => {
+      const response = await fetch("/api/admin/finance/legacy-project-archive", { credentials: "include" });
+      if (!response.ok) throw new Error("تعذر تحميل الأرشيف");
+      return response.json();
+    },
+    retry: false,
   });
 
   const { data: expensesData, isLoading: expLoading } = useQuery<{ expenses: any[]; total: number }>({
@@ -325,6 +355,7 @@ export default function AdminFinance() {
     { key: "ledger",       label: L ? "السجل المالي" : "P&L Ledger",       icon: CreditCard },
     { key: "projects",     label: L ? "دفعات المشاريع" : "Payments",       icon: FileText },
     { key: "systems",      label: L ? "حسب النظام" : "By System",          icon: Layers },
+    ...(legacyArchive?.enabled ? [{ key: "legacyArchive", label: L ? "أرشيف المشاريع" : "Project Archive", icon: Archive }] : []),
     { key: "profits",      label: L ? "أرباح المشاريع" : "Profits",        icon: TrendingUp },
     { key: "expenses",     label: L ? "المصاريف" : "Expenses",             icon: ShoppingBag },
     { key: "email",        label: L ? "نظام البريد" : "Email System",      icon: Mail },
@@ -831,6 +862,89 @@ export default function AdminFinance() {
             })()}
           </div>
         </div>
+      )}
+
+      {activeTab === "legacyArchive" && legacyArchive?.enabled && (
+        <section className="space-y-4" data-testid="legacy-project-archive">
+          <div className="rounded-3xl border border-black/[0.08] bg-white p-5 md:p-7">
+            <div className="flex flex-col gap-5 md:flex-row md:items-end md:justify-between">
+              <div>
+                <div className="mb-2 flex items-center gap-2 text-xs font-semibold text-black/45">
+                  <Archive className="h-4 w-4" />
+                  {L ? "سجلات مقدمة من ملفك" : "Records from your supplied file"}
+                </div>
+                <h2 className="text-xl font-black text-black">
+                  {L ? "أرشيف المشاريع التاريخي" : "Historical project archive"}
+                </h2>
+                <p className="mt-1 max-w-2xl text-xs leading-6 text-black/50">
+                  {L
+                    ? "قيمة العقد كما وردت في الملف، وليست دليلاً على التحصيل. الأرقام هنا منفصلة عن الإيرادات والأرباح."
+                    : "Contract values as supplied; they do not confirm collection and are separate from revenue and profit."}
+                </p>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="rounded-2xl bg-black px-4 py-3 text-white">
+                  <p className="text-[10px] text-white/55">{L ? "إجمالي قيمة العقود المذكورة" : "Known contract value"}</p>
+                  <p className="mt-1 text-xl font-black" data-testid="archive-contract-value">
+                    {legacyArchive.contractValueTotal.toLocaleString()}
+                  </p>
+                  <p className="text-[10px] text-white/45">{L ? "بالوحدة الواردة في الملف" : "In source units"}</p>
+                </div>
+                <div className="rounded-2xl border border-black/[0.08] px-4 py-3">
+                  <p className="text-[10px] text-black/50">{L ? "المشاريع المسجلة" : "Archived projects"}</p>
+                  <p className="mt-1 text-xl font-black text-black" data-testid="archive-project-count">
+                    {legacyArchive.recordCount}
+                  </p>
+                  <p className="text-[10px] text-black/45">
+                    {legacyArchive.pricedRecordCount} {L ? "بقيمة مذكورة" : "with a listed value"}
+                    {" · "}
+                    {legacyArchive.missingContractAmountCount} {L ? "بلا مبلغ" : "without an amount"}
+                  </p>
+                </div>
+              </div>
+            </div>
+            <p className="mt-4 rounded-xl bg-black/[0.035] px-4 py-3 text-[11px] leading-5 text-black/55">
+              {L
+                ? "العملة وسنوات التواريخ غير محددة في المصدر؛ نحفظها كما ظهرت ولا نربط الأسماء بحسابات عملاء أو مستودعات."
+                : "Currency and date years were not specified; source labels are preserved without linking customer accounts or repositories."}
+            </p>
+          </div>
+
+          <div className="space-y-2">
+            {legacyArchive.records.map((record) => (
+              <article
+                key={record.id}
+                className="rounded-2xl border border-black/[0.07] bg-white p-4 md:p-5"
+                data-testid={`legacy-project-${record.sourceCode.replace(/[^a-zA-Z0-9]/g, "") || record.id}`}
+              >
+                <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="text-sm font-bold text-black">{record.projectName}</h3>
+                      <Badge variant="outline" className="text-[10px]">{record.sourceCode || (L ? "بلا رقم في الملف" : "Unnumbered in source")}</Badge>
+                      <Badge variant="outline" className="text-[10px]">{record.projectStage}</Badge>
+                    </div>
+                    <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-black/50">
+                      <span>{record.projectType || "—"}</span>
+                      {record.relatedLabel ? <span>{L ? "النص الآخر:" : "Additional source label:"} {record.relatedLabel}</span> : null}
+                      {record.assignedLabel ? <span>{L ? "المكلفون كما وردوا:" : "Assigned names as supplied:"} {record.assignedLabel}</span> : null}
+                    </div>
+                    <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[10px] text-black/40">
+                      {record.subscriptionText ? <span>{L ? "الاشتراك:" : "Subscription:"} {record.subscriptionText}</span> : null}
+                      {record.sourceDateText ? <span>{L ? "تاريخ المصدر:" : "Source date:"} {record.sourceDateText}</span> : null}
+                    </div>
+                  </div>
+                  <div className="shrink-0 md:text-left">
+                    <p className="text-[10px] text-black/45">{L ? "قيمة العقد في المصدر" : "Source contract value"}</p>
+                    <p className="mt-1 text-base font-black text-black">
+                      {record.contractAmount === null ? (L ? "غير مذكورة" : "Not listed") : record.contractAmount.toLocaleString()}
+                    </p>
+                  </div>
+                </div>
+              </article>
+            ))}
+          </div>
+        </section>
       )}
 
       {/* === TAB: By System === */}

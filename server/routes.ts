@@ -26,6 +26,7 @@ import { registerMailRoutes } from "./domains/mail";
 import { registerDraftProjectRoutes } from "./domains/draft-projects/routes";
 import { registerSaasBuilderRoutes } from "./domains/saas-builder/routes";
 import { registerProjectBrandingRoutes } from "./domains/saas-builder/branding-routes";
+import { summarizeLegacyProjectArchive } from "./domains/legacy-project-archive/summary";
 import {
   ensureGitHubRepository,
   githubFetch,
@@ -12567,6 +12568,53 @@ export async function registerRoutes(
     } catch (err: any) {
       console.error("[DELETE PROJECT] error:", err);
       res.status(500).json({ error: err.message || "فشل حذف المشروع" });
+    }
+  });
+
+  app.get("/api/admin/finance/legacy-project-archive", async (req, res) => {
+    const role = (req.user as any)?.role;
+    if (!req.isAuthenticated() || !["admin", "manager", "accountant"].includes(role)) return res.sendStatus(403);
+    const { getFlags, FeatureFlag } = await import("./infrastructure");
+    if (!getFlags().isEnabled(FeatureFlag.LEGACY_PROJECT_ARCHIVE_V1)) {
+      return res.json({
+        enabled: false,
+        records: [],
+        recordCount: 0,
+        pricedRecordCount: 0,
+        missingContractAmountCount: 0,
+        contractValueTotal: 0,
+      });
+    }
+
+    try {
+      const { LegacyProjectArchiveModel } = await import("./models");
+      const records = await LegacyProjectArchiveModel
+        .find({ sourceBatch: "user-project-snapshot-v1" })
+        .sort({ sourceOrdinal: 1 })
+        .lean() as any[];
+      const summary = summarizeLegacyProjectArchive(records);
+      res.setHeader("Cache-Control", "no-store, private");
+      return res.json({
+        enabled: true,
+        ...summary,
+        records: records.map((record) => ({
+          id: String(record._id),
+          sourceCode: record.sourceCode,
+          projectName: record.projectName,
+          projectType: record.projectType,
+          relatedLabel: record.relatedLabel,
+          subscriptionText: record.subscriptionText,
+          daysRemaining: record.daysRemaining,
+          durationDays: record.durationDays,
+          projectStage: record.projectStage,
+          assignedLabel: record.assignedLabel,
+          contractAmount: record.contractAmount,
+          sourceDateText: record.sourceDateText,
+        })),
+      });
+    } catch (error: any) {
+      console.error("[LegacyProjectArchive] list failed:", error?.message || error);
+      return res.status(500).json({ error: "تعذر تحميل أرشيف المشاريع التاريخي" });
     }
   });
 
