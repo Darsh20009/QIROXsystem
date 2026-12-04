@@ -94,4 +94,5 @@
 - [Android TWA screen sharing](android-twa-screen-sharing.md) — Keep the existing Android TWA; only browser-supported screen capture is in scope unless native Android is explicitly approved.
 - [QIROX branded email identity](qirox-branded-email-identity.md) — User confirmed QIROX has a registered trademark and verified Apple Business account; domain authentication still needs validation.
 - [Legacy project data recovery](legacy-project-data-recovery.md) — The user no longer has the previous database; only rebuild from supplied project records and never imply missing records were recovered.
+- [Customer messaging services](customer-messaging-services.md) — Annual WhatsApp/email add-ons, free-message trial, and public AI integration documentation.
 - [E2B live-test approval](e2b-live-test-approval.md) — A live E2B preview smoke test failed; do not retry or enable project execution without fresh explicit approval.
