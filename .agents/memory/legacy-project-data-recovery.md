@@ -8,3 +8,9 @@ The user said they no longer have the old database and authorized using supplied
 **Why:** The user wants the new database populated without creating a false impression that old records were recovered or inventing missing project/customer details.
 
 **How to apply:** Preserve existing new-database data. Import only values explicitly present in supplied sources, keep unresolved links/customer associations unpublished, and say clearly when actual site deployment is blocked by missing source code or URLs.
+
+The user chose a separate historical archive and confirmed the amounts beside projects are full contract values, not payments.
+
+**Why:** Contract value does not establish collected revenue; mixing these records into paid invoices would misstate the finances.
+
+**How to apply:** Keep supplied historical contracts separate from revenue/profit until payment evidence is provided. Do not infer missing currency or date years.

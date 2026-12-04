@@ -26,6 +26,12 @@ async function main() {
   if (input.records.some((record) => !record.projectName || !Number.isInteger(record.sourceOrdinal))) {
     throw new Error("Archive source contains a row without a name or stable source position.");
   }
+  const pricedRecords = input.records.filter((record) => record.contractAmount !== null);
+  if (pricedRecords.some((record) => !Number.isFinite(record.contractAmount) || record.contractAmount! < 0)
+    || pricedRecords.length !== 13
+    || pricedRecords.reduce((sum, record) => sum + record.contractAmount!, 0) !== 22627) {
+    throw new Error("Archive contract values do not match the verified source totals.");
+  }
 
   await mongoose.connect(mongoUri);
   try {

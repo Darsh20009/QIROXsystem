@@ -1,7 +1,7 @@
 import mongoose from "mongoose";
 
 const legacyProjectArchiveSchema = new mongoose.Schema({
-  sourceKey: { type: String, required: true, unique: true },
+  sourceKey: { type: String, required: true },
   sourceBatch: { type: String, required: true, index: true },
   sourceOrdinal: { type: Number, required: true },
   sourceCode: { type: String, default: "" },
@@ -25,7 +25,7 @@ legacyProjectArchiveSchema.index(
   { unique: true, name: "legacy_project_archive_source_key_uq" },
 );
 
-export const LegacyProjectArchiveModel = mongoose.models.LegacyProjectArchive
+export const LegacyProjectArchiveModel: mongoose.Model<mongoose.InferSchemaType<typeof legacyProjectArchiveSchema>> = mongoose.models.LegacyProjectArchive
   || mongoose.model("LegacyProjectArchive", legacyProjectArchiveSchema);
 
 export type LegacyProjectArchiveRecord = {
