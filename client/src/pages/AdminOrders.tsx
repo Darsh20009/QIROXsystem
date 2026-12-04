@@ -27,6 +27,7 @@ import AdminProjectSubscriptionCell from "@/components/AdminProjectSubscriptionC
 import { SaasProjectBuilderPanel } from "@/components/SaasProjectBuilderPanel";
 import { ProjectQuickManagementPanel } from "@/components/ProjectQuickManagementPanel";
 import { ProjectRepositoryName } from "@/components/ProjectRepositoryName";
+import { HistoricalProjectsSection } from "@/components/HistoricalProjectsSection";
 import type { Partner } from "@shared/schema";
 import { findPartnerForProject, getPartnerLogoPresentation } from "@/lib/partner-logo";
 
@@ -1121,6 +1122,8 @@ export default function AdminOrders() {
           )}
         </div>
       </div>
+
+      {canSeeFinance && <HistoricalProjectsSection />}
 
       {/* Stats Row */}
       <div className="grid grid-cols-2 md:grid-cols-5 gap-3">

@@ -10,3 +10,11 @@
 | Expected downtime | ZERO |
 
 The import uses `$setOnInsert` and a unique source key so reruns do not overwrite existing archive data. Unspecified currency and year are not inferred.
+
+## Approval and main-project visibility
+
+The user explicitly approved all supplied historical records for visibility in the main project page. Approval adds only `approvalStatus`, `approvedAt`, and `approvalSource` metadata in the archive collection. It does not change the original project stage, create an order or customer, or record a payment.
+
+The approval script first verifies the known 26-record, 13-amount, 22,627 source totals. It updates only records that are not already approved, so reruns preserve the first approval date. Main projects and finance read the same record source using authenticated, role-restricted endpoints with private/no-store responses. The existing finance endpoint remains available.
+
+Verification: all 26 approved; a rerun modifies zero records; both read routes deny unauthenticated and unauthorized roles; disabled flag makes no database read; read failures are explicit. Disabling the existing archive flag hides the new historical display without deleting records. Expected downtime remains ZERO.

@@ -96,3 +96,6 @@ FEATURE_EMPLOYEE_OPERATIONS_V2 = "true"
 FEATURE_DEVICE_VARIANTS_V2 = "true"
 QMEET_SFU_URL = "wss://a2083f7b-2a3c-4ca7-b2b5-0630676f66db-00-3h3x5agblwmyi.sisko.replit.dev:8008/ws"
 FEATURE_LEGACY_PROJECT_ARCHIVE_V1 = "true"
+
+[userenv.production]
+FEATURE_LEGACY_PROJECT_ARCHIVE_V1 = "true"

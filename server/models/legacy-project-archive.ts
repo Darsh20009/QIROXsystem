@@ -15,6 +15,9 @@ const legacyProjectArchiveSchema = new mongoose.Schema({
   assignedLabel: { type: String, default: "" },
   contractAmount: { type: Number, default: null, min: 0 },
   sourceDateText: { type: String, default: "" },
+  approvalStatus: { type: String, enum: ["pending", "approved"], default: "pending" },
+  approvedAt: { type: Date, default: null },
+  approvalSource: { type: String, enum: ["user_confirmation"], default: undefined },
 }, {
   timestamps: true,
   collection: "legacy_project_archive",

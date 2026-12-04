@@ -1,0 +1,1 @@
+const t=["/api/admin/projects/historical"],c=["/api/admin/finance/legacy-project-archive"];async function o(s){const a=await fetch(s,{credentials:"include"});if(!a.ok){const e=await a.json().catch(()=>({}));throw new Error(e.message||e.error||`Request failed (${a.status})`)}return a.json()}export{t as H,c as L,o as f};

@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
 import { apiRequest } from "@/lib/queryClient";
+import { fetchHistoricalProjects, LEGACY_PROJECT_ARCHIVE_QUERY_KEY, type HistoricalProjectsResponse } from "@/components/historical-projects";
 import { useToast } from "@/hooks/use-toast";
 import {
   Loader2, Wallet, TrendingUp, Users, CreditCard, Clock, Ban, Plus, Trash2, Archive,
@@ -39,9 +40,14 @@ export default function AdminFinance() {
   const { lang, dir } = useI18n();
   const L = lang === "ar";
   const qc = useQueryClient();
+  const { data: currentUser } = useQuery<any>({ queryKey: ["/api/user"] });
+  const canSeeHistoricalProjects = ["admin", "manager", "accountant", "owner"].includes(currentUser?.role || "");
   const currentMonth = new Date().toISOString().slice(0, 7);
   const [period, setPeriod] = useState<Period>("monthly");
-  const [activeTab, setActiveTab] = useState<"overview" | "projects" | "systems" | "ledger" | "profits" | "expenses" | "email" | "journal" | "legacyArchive">("overview");
+  const [activeTab, setActiveTab] = useState<"overview" | "projects" | "systems" | "ledger" | "profits" | "expenses" | "email" | "journal" | "legacyArchive">(() => {
+    const requested = new URLSearchParams(window.location.search).get("tab");
+    return requested === "legacyArchive" ? "legacyArchive" : "overview";
+  });
   const [expandedSegment, setExpandedSegment] = useState<string | null>(null);
   const [ledgerMonth, setLedgerMonth] = useState(currentMonth);
   const [quickExp, setQuickExp] = useState({ orderId: "", category: "other", description: "", amount: "" });
@@ -148,34 +154,11 @@ export default function AdminFinance() {
     enabled: activeTab === "projects" || activeTab === "systems",
   });
 
-  const { data: legacyArchive } = useQuery<{
-    enabled: boolean;
-    recordCount: number;
-    pricedRecordCount: number;
-    missingContractAmountCount: number;
-    contractValueTotal: number;
-    records: Array<{
-      id: string;
-      sourceCode: string;
-      projectName: string;
-      projectType: string;
-      relatedLabel: string;
-      subscriptionText: string;
-      daysRemaining: number | null;
-      durationDays: number | null;
-      projectStage: string;
-      assignedLabel: string;
-      contractAmount: number | null;
-      sourceDateText: string;
-    }>;
-  }>({
-    queryKey: ["/api/admin/finance/legacy-project-archive"],
-    queryFn: async () => {
-      const response = await fetch("/api/admin/finance/legacy-project-archive", { credentials: "include" });
-      if (!response.ok) throw new Error("تعذر تحميل الأرشيف");
-      return response.json();
-    },
+  const { data: legacyArchive, isLoading: legacyArchiveLoading, isError: legacyArchiveError, error: legacyArchiveQueryError, refetch: refetchLegacyArchive } = useQuery<HistoricalProjectsResponse>({
+    queryKey: LEGACY_PROJECT_ARCHIVE_QUERY_KEY,
+    queryFn: () => fetchHistoricalProjects("/api/admin/finance/legacy-project-archive"),
     retry: false,
+    enabled: canSeeHistoricalProjects,
   });
 
   const { data: expensesData, isLoading: expLoading } = useQuery<{ expenses: any[]; total: number }>({
@@ -467,13 +450,71 @@ export default function AdminFinance() {
         </Card>
       </div>
 
+      {/* Historical source records are intentionally kept outside the live finance ledger. */}
+      {canSeeHistoricalProjects && <section className="flex flex-col gap-4 rounded-3xl border border-slate-900/10 bg-[#f4f6f8] p-5 md:flex-row md:items-center md:justify-between md:px-6" data-testid="historical-finance-summary">
+        <div className="flex items-start gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[#182b43] text-white">
+            <Archive className="h-5 w-5" />
+          </div>
+          <div>
+            <p className="text-sm font-bold text-slate-900">{L ? "سجل المشاريع التاريخي" : "Historical project register"}</p>
+            <p className="mt-1 max-w-2xl text-xs leading-5 text-slate-600">
+              {L
+                ? "مرجع مستقل عن الطلبات والفواتير والإيرادات. المبالغ المعروفة كما وردت في المصدر، والعملة والتحصيل غير مثبتين."
+                : "A separate reference—not orders, invoices or revenue. Known amounts are transcribed from the source; currency and collection are not established."}
+            </p>
+            {legacyArchiveLoading && <div className="mt-2 h-3 w-44 animate-pulse rounded bg-slate-900/10" />}
+            {legacyArchiveError && (
+              <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-rose-800">
+                <span>{L ? "تعذر تحميل ملخص السجل." : "Could not load the archive summary."} {legacyArchiveQueryError instanceof Error ? legacyArchiveQueryError.message : ""}</span>
+                <button onClick={() => refetchLegacyArchive()} className="font-bold underline underline-offset-2">{L ? "إعادة المحاولة" : "Retry"}</button>
+              </div>
+            )}
+            {!legacyArchiveLoading && !legacyArchiveError && legacyArchive && !legacyArchive.enabled && (
+              <p className="mt-2 text-xs font-medium text-amber-800">
+                {L ? "العرض غير مفعّل حالياً. يمكن لمسؤول النظام تفعيله." : "The archive display is off. A system administrator can enable it."}
+              </p>
+            )}
+            {legacyArchive?.enabled && (
+              <p className="mt-2 text-xs font-semibold text-slate-700">
+                {legacyArchive.recordCount} {L ? "مشروع تاريخي" : "historical projects"}
+                <span className="mx-2 text-slate-300">·</span>
+                {L ? "إجمالي قيمة العقود المذكورة:" : "Known contract total:"} {legacyArchive.contractValueTotal.toLocaleString()}
+                <span className="ms-1 font-normal text-slate-500">{L ? "بوحدات المصدر" : "source units"}</span>
+              </p>
+            )}
+          </div>
+        </div>
+        <Button
+          variant="outline"
+          className="shrink-0 gap-2 border-slate-900/15 bg-white"
+          onClick={() => {
+            setActiveTab("legacyArchive");
+            const params = new URLSearchParams(window.location.search);
+            params.set("tab", "legacyArchive");
+            window.history.replaceState({}, "", `${window.location.pathname}?${params.toString()}`);
+          }}
+          data-testid="button-open-historical-archive"
+        >
+          <Archive className="h-4 w-4" />
+          {L ? "فتح الأرشيف" : "Open archive"}
+        </Button>
+      </section>}
+
       {/* Tabs */}
       <div className="flex gap-1 border-b border-black/[0.06] overflow-x-auto">
         {tabs.map(t => {
           const Icon = t.icon;
           return (
             <button key={t.key}
-              onClick={() => setActiveTab(t.key as any)}
+              onClick={() => {
+                setActiveTab(t.key as any);
+                const params = new URLSearchParams(window.location.search);
+                if (t.key === "legacyArchive") params.set("tab", "legacyArchive");
+                else params.delete("tab");
+                const query = params.toString();
+                window.history.replaceState({}, "", `${window.location.pathname}${query ? `?${query}` : ""}`);
+              }}
               className={`flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap ${activeTab === t.key ? "border-black text-black" : "border-transparent text-black/40 hover:text-black/60"}`}
               data-testid={`tab-${t.key}`}>
               <Icon className="w-3.5 h-3.5" /> {t.label}
@@ -864,7 +905,31 @@ export default function AdminFinance() {
         </div>
       )}
 
-      {activeTab === "legacyArchive" && legacyArchive?.enabled && (
+      {canSeeHistoricalProjects && activeTab === "legacyArchive" && (legacyArchiveLoading || legacyArchiveError || !legacyArchive?.enabled) && (
+        <section className="rounded-3xl border border-slate-900/10 bg-[#f4f6f8] p-6" data-testid="legacy-archive-state">
+          {legacyArchiveLoading ? (
+            <div className="space-y-3" aria-label="Loading archive">
+              <div className="h-5 w-56 animate-pulse rounded bg-slate-900/10" />
+              <div className="h-16 animate-pulse rounded-2xl bg-slate-900/[0.04]" />
+            </div>
+          ) : legacyArchiveError ? (
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <p className="font-bold text-slate-900">{L ? "تعذر تحميل الأرشيف التاريخي" : "Could not load the historical archive"}</p>
+                <p className="mt-1 text-xs text-slate-600">{legacyArchiveQueryError instanceof Error ? legacyArchiveQueryError.message : (L ? "تحقق من الاتصال والصلاحيات." : "Check connectivity and access permissions.")}</p>
+              </div>
+              <Button variant="outline" onClick={() => refetchLegacyArchive()}>{L ? "إعادة المحاولة" : "Retry"}</Button>
+            </div>
+          ) : (
+            <div>
+              <p className="font-bold text-slate-900">{L ? "عرض الأرشيف غير مفعّل" : "Archive display is disabled"}</p>
+              <p className="mt-1 text-xs text-slate-600">{L ? "هذا السجل متاح للأدوار المخوّلة عند تفعيل الإعداد من مسؤول النظام." : "This register is available to authorized roles when its setting is enabled by a system administrator."}</p>
+            </div>
+          )}
+        </section>
+      )}
+
+      {canSeeHistoricalProjects && activeTab === "legacyArchive" && legacyArchive?.enabled && (
         <section className="space-y-4" data-testid="legacy-project-archive">
           <div className="rounded-3xl border border-black/[0.08] bg-white p-5 md:p-7">
             <div className="flex flex-col gap-5 md:flex-row md:items-end md:justify-between">
@@ -923,6 +988,11 @@ export default function AdminFinance() {
                       <h3 className="text-sm font-bold text-black">{record.projectName}</h3>
                       <Badge variant="outline" className="text-[10px]">{record.sourceCode || (L ? "بلا رقم في الملف" : "Unnumbered in source")}</Badge>
                       <Badge variant="outline" className="text-[10px]">{record.projectStage}</Badge>
+                      <Badge variant="outline" className={`gap-1 text-[10px] ${record.approvalStatus === "approved" ? "border-emerald-800/20 bg-emerald-50 text-emerald-800" : "border-amber-800/20 bg-amber-50 text-amber-800"}`}>
+                        {record.approvalStatus === "approved" ? <CheckCircle2 className="h-3 w-3" /> : <Clock className="h-3 w-3" />}
+                        {record.approvalStatus === "approved" ? (L ? "موافق عليه" : "Approved") : (L ? "قيد الاعتماد" : "Approval pending")}
+                        {record.approvedAt ? ` · ${record.approvedAt}` : ""}
+                      </Badge>
                     </div>
                     <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-black/50">
                       <span>{record.projectType || "—"}</span>
