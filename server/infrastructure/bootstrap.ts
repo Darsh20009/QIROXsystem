@@ -22,7 +22,7 @@ import { createLogger }      from "./logger-impl";
 import { FeatureFlagEngine, FeatureFlag } from "./feature-flags";
 import { QiroxEventBus }     from "./event-bus";
 import { createHealthRouter } from "./health";
-import { LogLevel, parseLoglevel } from "./logger/levels";
+import { LOG_LEVEL_LABEL, parseLoglevel } from "./logger/levels";
 
 // ── Bootstrap state ───────────────────────────────────────────────────────────
 
@@ -57,7 +57,7 @@ export async function initInfrastructure(app: Express): Promise<typeof container
   container.register(TOKENS.Logger, logger);
 
   logger.info("Logger initialised", { data: {
-    level:      LogLevel[logLevel] ?? logLevel,
+    level:      LOG_LEVEL_LABEL[logLevel],
     format:     logJson ? "json" : "text",
   }});
 

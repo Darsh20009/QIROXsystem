@@ -38,6 +38,8 @@ import type {
   PerformanceLogEntry,
 } from "./logger/contracts";
 
+type LogEntry = ApplicationLogEntry | AuditLogEntry | SecurityLogEntry | PerformanceLogEntry;
+
 // ── ANSI colour codes (development only) ─────────────────────────────────────
 
 const NO_COLOR = process.env.NO_COLOR !== undefined;
@@ -219,7 +221,7 @@ export class ConsoleLogger implements ILogger {
     this._write(entry);
   }
 
-  private _write(entry: { level: LogLevelType; timestamp: Date; message: string; [k: string]: unknown }): void {
+  private _write(entry: LogEntry): void {
     try {
       if (this.isJson) {
         this._writeJson(entry);
@@ -231,7 +233,7 @@ export class ConsoleLogger implements ILogger {
     }
   }
 
-  private _writeJson(entry: Record<string, unknown>): void {
+  private _writeJson(entry: LogEntry): void {
     const line = JSON.stringify({
       ...entry,
       timestamp: (entry.timestamp as Date).toISOString(),
@@ -244,7 +246,7 @@ export class ConsoleLogger implements ILogger {
     }
   }
 
-  private _writeText(entry: { level: LogLevelType; timestamp: Date; message: string; context?: LogContext; [k: string]: unknown }): void {
+  private _writeText(entry: LogEntry): void {
     const level   = entry.level as LogLevelType;
     const color   = LEVEL_COLOR[level];
     const label   = LOG_LEVEL_LABEL[level].padEnd(5);

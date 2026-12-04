@@ -26,7 +26,7 @@ export function safeSaasBuilderBuild(build: any) {
   };
 }
 
-export function saasFeaturesForTier<T extends { id?: string; minTier?: string }>(features: T[], tier: string, extras: string[] = []): T[] {
+export function saasFeaturesForTier<T extends { id?: string; minTier?: string }>(features: readonly T[], tier: string, extras: string[] = []): T[] {
   const ranks: Record<string, number> = { lite: 1, pro: 2, infinity: 3, infinite: 3 };
   const rank = ranks[String(tier || "").toLowerCase()] || 0;
   return features.filter((feature) => rank >= (ranks[String(feature.minTier || "lite").toLowerCase()] || Number.MAX_SAFE_INTEGER) || Boolean(rank && feature.id && extras.includes(feature.id)));

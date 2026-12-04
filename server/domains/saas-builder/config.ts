@@ -15,7 +15,16 @@ export function attachmentUrl(value: unknown): string {
 export function inheritedBuilderConfig(builder: any, order: any, project: any): Partial<BuilderConfig> {
   const saved = builder?.config || {};
   const wizard = order?.wizardData || {};
-  const pick = (key: string, ...values: unknown[]) => typeof saved[key] === "string" && (saved[key].trim() || (builder?.prefillVersion >= 2 && !["businessName", "commercialRegNumber"].includes(key))) ? saved[key] : values.find(value => typeof value === "string" && value.trim()) || "";
+  const pick = (key: string, ...values: unknown[]): string => {
+    const current = saved[key];
+    if (typeof current === "string" && (current.trim() || (builder?.prefillVersion >= 2 && !["businessName", "commercialRegNumber"].includes(key)))) {
+      return current;
+    }
+    for (const value of values) {
+      if (typeof value === "string" && value.trim()) return value;
+    }
+    return "";
+  };
   return {
     businessName: pick("businessName", wizard.businessName, order.businessName, project.name),
     businessNameEn: pick("businessNameEn", wizard.businessNameEn),

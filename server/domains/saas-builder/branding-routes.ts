@@ -7,6 +7,7 @@ import { OrderModel, PartnerModel, ProjectModel, SaasBuilderModel, SandboxProjec
 import { SAAS_FEATURES } from "../../../shared/saas-builder";
 import { saasFeaturesForTier } from "./model";
 import { persistSaasLogo, type LogoResult } from "./logos";
+import { requestObjectId, singleRouteParam } from "./request-utils";
 
 const PROJECT_ROLES = new Set(["admin", "cto"]);
 const PROJECT_READ_ROLES = new Set([
@@ -372,9 +373,10 @@ export function registerProjectBrandingRoutes(app: Express) {
   const base = "/api/admin/projects/:id/branding";
   app.get(base, featureGate, async (req, res) => {
     if (!requireStaff(req, res)) return;
-    if (!mongoose.Types.ObjectId.isValid(req.params.id)) return res.sendStatus(404);
+    const projectId = singleRouteParam(req.params.id);
+    if (!mongoose.Types.ObjectId.isValid(projectId)) return res.sendStatus(404);
     try {
-      const project: any = await ProjectModel.findById(req.params.id).lean();
+      const project: any = await ProjectModel.findById(projectId).lean();
       if (!project) return res.sendStatus(404);
       const order = project.orderId ? await OrderModel.findById(project.orderId).select("_id").lean() : null;
       if (!order) return res.sendStatus(404);
@@ -392,9 +394,10 @@ export function registerProjectBrandingRoutes(app: Express) {
 
   app.put(base, featureGate, async (req, res) => {
     if (!requireStaff(req, res, true)) return;
-    if (!mongoose.Types.ObjectId.isValid(req.params.id)) return res.sendStatus(404);
+    const projectId = singleRouteParam(req.params.id);
+    if (!mongoose.Types.ObjectId.isValid(projectId)) return res.sendStatus(404);
     try {
-      const current: any = await ProjectModel.findById(req.params.id).lean();
+      const current: any = await ProjectModel.findById(projectId).lean();
       if (!current) return res.sendStatus(404);
       const order = current.orderId ? await OrderModel.findById(current.orderId).select("_id").lean() : null;
       if (!order) return res.sendStatus(404);
@@ -408,10 +411,10 @@ export function registerProjectBrandingRoutes(app: Express) {
       if (!config.publicName || !config.publicNameAr) return res.status(400).json({ error: "الاسم العام والاسم العربي مطلوبان" });
       if (config.websiteUrl && !isHttpsWebsite(config.websiteUrl)) return res.status(400).json({ error: "رابط الموقع يجب أن يكون HTTPS عاماً" });
       if (config.logoUrl && !isSafeLogoUrl(config.logoUrl)) return res.status(400).json({ error: "رابط الشعار غير صالح" });
-      await syncProjectBranding({ projectId: req.params.id, config });
-      const updated: any = await ProjectModel.findById(req.params.id).lean();
+      await syncProjectBranding({ projectId, config });
+      const updated: any = await ProjectModel.findById(projectId).lean();
       await ensureSaasBuilderProjectIndex();
-      const builder: any = await SaasBuilderModel.findOne({ projectId: req.params.id }).lean();
+      const builder: any = await SaasBuilderModel.findOne({ projectId }).lean();
       res.json({
         success: true,
         projectId: String(updated._id),
@@ -429,13 +432,14 @@ export function registerProjectBrandingRoutes(app: Express) {
       await new Promise<void>((resolve, reject) => upload.single("logo")(req as any, res as any, (error: any) => error ? reject(error) : resolve()));
       const file = (req as any).file;
       if (!file) return res.status(400).json({ error: "ملف الشعار مطلوب" });
-      if (!mongoose.Types.ObjectId.isValid(req.params.id)) return res.sendStatus(404);
-      const project: any = await ProjectModel.findById(req.params.id).lean();
+      const projectId = singleRouteParam(req.params.id);
+      if (!mongoose.Types.ObjectId.isValid(projectId)) return res.sendStatus(404);
+      const project: any = await ProjectModel.findById(projectId).lean();
       if (!project) return res.sendStatus(404);
       const order: any = project.orderId ? await OrderModel.findById(project.orderId).select("_id").lean() : null;
       if (!order) return res.sendStatus(404);
       const logo = await persistSaasLogo(file.buffer, file.mimetype, ["true", "1", "yes"].includes(String(req.body?.removeBackground).toLowerCase()));
-      await saveProjectLogo({ projectId: project._id, orderId: order._id, logo, addedBy: (req.user as any)?._id });
+      await saveProjectLogo({ projectId: project._id, orderId: order._id, logo, addedBy: requestObjectId(req) });
       res.json({ success: true, logoUrl: logo.logoUrl, originalUrl: logo.logoOriginalUrl, processingStatus: logo.processingStatus, processed: logo.processingStatus === "processed", warning: logo.warning || "" });
     } catch (error: any) {
       if (error instanceof multer.MulterError) return res.status(400).json({ error: error.code === "LIMIT_FILE_SIZE" ? "حجم الشعار يتجاوز 8MB" : "تعذر رفع الشعار" });
@@ -446,9 +450,10 @@ export function registerProjectBrandingRoutes(app: Express) {
 
   app.post(`${base}/partner`, featureGate, async (req, res) => {
     if (!requireStaff(req, res, true)) return;
-    if (!mongoose.Types.ObjectId.isValid(req.params.id)) return res.sendStatus(404);
+    const projectId = singleRouteParam(req.params.id);
+    if (!mongoose.Types.ObjectId.isValid(projectId)) return res.sendStatus(404);
     try {
-      const project: any = await ProjectModel.findById(req.params.id).lean();
+      const project: any = await ProjectModel.findById(projectId).lean();
       if (!project) return res.sendStatus(404);
       const order: any = project.orderId ? await OrderModel.findById(project.orderId).select("_id sector").lean() : null;
       if (!order) return res.sendStatus(404);
@@ -459,7 +464,7 @@ export function registerProjectBrandingRoutes(app: Express) {
         return res.status(400).json({ error: "الاسم العام والاسم العربي والشعار مطلوبة للنشر" });
       }
       if (!isHttpsWebsite(config.websiteUrl)) return res.status(400).json({ error: "رابط HTTPS عام مطلوب لإضافة المشروع إلى الشركاء" });
-      const permittedFeatures = builder?.tier ? saasFeaturesForTier(SAAS_FEATURES as any[], builder.tier, builder?.config?.extraFeatures) : [];
+      const permittedFeatures = builder?.tier ? saasFeaturesForTier(SAAS_FEATURES, builder.tier, builder?.config?.extraFeatures) : [];
       const { partnerId, websiteUrl } = await publishProjectPartner({
         projectId: project._id,
         config,

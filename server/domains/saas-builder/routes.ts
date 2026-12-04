@@ -29,6 +29,7 @@ import {
   createPreparedArtifact, getLatestPreparedArtifact, getPreparedArtifact,
   removeLatestPreparedArtifact, removePreparedArtifact, type PreparedArtifact,
 } from "./delivery-artifacts";
+import { requestObjectId, requestUserId, singleRouteParam } from "./request-utils";
 
 const MAX_LOGO_BYTES = 8 * 1024 * 1024;
 const TIER_RANK: Record<string, number> = { lite: 1, pro: 2, infinite: 3, infinity: 3 };
@@ -379,14 +380,14 @@ function attachLogoRoute(app: Express, method: "post" | "put", route: string) {
       });
       const file = (req as any).file;
       if (!file) return res.status(400).json({ error: "ملف الشعار مطلوب" });
-      const context = await resolveOrderContext(req.params.id);
+      const context = await resolveOrderContext(singleRouteParam(req.params.id));
       if (respondContextError(res, context)) return;
       const { order, project, builder } = context as any;
       if (builder?.status === "building" || (builder?.leaseExpiresAt && new Date(builder.leaseExpiresAt).getTime() > Date.now())) {
         return res.status(409).json({ error: "لا يمكن تعديل الشعار أثناء إنشاء النظام", code: "buildInProgress" });
       }
       const logo = await persistSaasLogo(file.buffer, file.mimetype, ["true", "1", "yes"].includes(String(req.body?.removeBackground).toLowerCase()));
-      await saveProjectLogo({ projectId: project._id, orderId: order._id, logo, addedBy: (req.user as any)?._id });
+      await saveProjectLogo({ projectId: project._id, orderId: order._id, logo, addedBy: requestObjectId(req) });
       const palette = await extractLogoPalette(file.buffer).catch(() => null);
       res.json({ success: true, logoUrl: logo.logoUrl, originalUrl: logo.logoOriginalUrl, processingStatus: logo.processingStatus, processed: logo.processingStatus === "processed", warning: logo.warning || "", palette });
     } catch (error: any) {
@@ -403,7 +404,7 @@ export function registerSaasBuilderRoutes(app: Express) {
   app.get(base, featureGate, async (req, res) => {
     if (!requireAdmin(req, res)) return;
     try {
-      const context = await resolveOrderContext(req.params.id);
+      const context = await resolveOrderContext(singleRouteParam(req.params.id));
       if (respondContextError(res, context)) return;
       const { order, project, builder } = context as any;
       const tier = saasTierFromOrder(order);
@@ -455,7 +456,7 @@ export function registerSaasBuilderRoutes(app: Express) {
     let orderId = "";
     let artifactId = "";
     try {
-      const context = await resolveOrderContext(req.params.id);
+      const context = await resolveOrderContext(singleRouteParam(req.params.id));
       if (respondContextError(res, context)) return;
       const { order, project, builder: priorBuilder } = context as any;
       projectId = String(project._id);
@@ -617,10 +618,10 @@ export function registerSaasBuilderRoutes(app: Express) {
   app.get(`${base}/artifacts/:artifactId/download`, deliveryFeatureGate, async (req, res) => {
     if (!requireAdmin(req, res)) return;
     try {
-      const context = await resolveOrderContext(req.params.id);
+      const context = await resolveOrderContext(singleRouteParam(req.params.id));
       if (respondContextError(res, context)) return;
       const { order, project } = context as any;
-      const artifact = await getPreparedArtifact(req.params.artifactId, String(project._id), String(order._id));
+      const artifact = await getPreparedArtifact(singleRouteParam(req.params.artifactId), String(project._id), String(order._id));
       if (!artifact) return res.status(410).json({ error: "انتهت صلاحية الملفات الجاهزة؛ أعد تجهيز المشروع" });
       res.setHeader("Cache-Control", "no-store, private");
       res.download(artifact.zipPath, `qirox-project-${String(project._id).slice(-8)}.zip`, (error) => {
@@ -634,7 +635,7 @@ export function registerSaasBuilderRoutes(app: Express) {
   app.put(base, featureGate, async (req, res) => {
     if (!requireAdmin(req, res)) return;
     try {
-      const context = await resolveOrderContext(req.params.id);
+      const context = await resolveOrderContext(singleRouteParam(req.params.id));
       if (respondContextError(res, context)) return;
       const { order, project, builder } = context as any;
       if (builder?.status === "building" || (builder?.leaseExpiresAt && new Date(builder.leaseExpiresAt).getTime() > Date.now())) {
@@ -686,7 +687,7 @@ export function registerSaasBuilderRoutes(app: Express) {
 
   app.post(`${base}/database`, featureGate, async (req, res) => {
     if (!requireAdmin(req, res)) return;
-    const context = await resolveOrderContext(req.params.id);
+    const context = await resolveOrderContext(singleRouteParam(req.params.id));
     if (respondContextError(res, context)) return;
     const database = prepareProjectDatabaseUri(
       req.body?.databaseUri,
@@ -732,7 +733,7 @@ export function registerSaasBuilderRoutes(app: Express) {
   app.post(`${base}/preview/runtime`, featureGate, async (req, res) => {
     if (!requireAdmin(req, res)) return;
     try {
-      const context = await resolveOrderContext(req.params.id);
+      const context = await resolveOrderContext(singleRouteParam(req.params.id));
       if (respondContextError(res, context)) return;
       const { order, project, builder } = context as any;
       if (!builder?.templateId) return res.status(400).json({ error: "اختر القالب واحفظ الإعدادات أولًا" });
@@ -747,7 +748,7 @@ export function registerSaasBuilderRoutes(app: Express) {
       const errors = await validateWithTemplates(normalizeBuilderConfig(builder.config), tier);
       if (errors.length) return res.status(400).json({ error: errors[0] });
       const { prepareSaasRuntimeWorkspace } = await import("./workspace");
-      const result = await prepareSaasRuntimeWorkspace({ order, project, builder, ownerId: (req.user as any)._id });
+      const result = await prepareSaasRuntimeWorkspace({ order, project, builder, ownerId: requestUserId(req) });
       res.json({ ...result, kind: "runtime", editsPreserved: true });
     } catch (error: any) {
       res.status(503).json({ error: "تعذر تجهيز المعاينة التشغيلية؛ تحقق من قاعدة البيانات وملفات المشروع" });
@@ -757,7 +758,7 @@ export function registerSaasBuilderRoutes(app: Express) {
   app.post(`${base}/access`, featureGate, async (req, res) => {
     if (!requireAdmin(req, res)) return;
     try {
-      const context = await resolveOrderContext(req.params.id);
+      const context = await resolveOrderContext(singleRouteParam(req.params.id));
       if (respondContextError(res, context)) return;
       const { order, project } = context as any;
       const tier = saasTierFromOrder(order);
@@ -790,7 +791,7 @@ export function registerSaasBuilderRoutes(app: Express) {
   app.post(`${base}/hero`, featureGate, async (req, res) => {
     if (!requireAdmin(req, res)) return;
     try {
-      const context = await resolveOrderContext(req.params.id);
+      const context = await resolveOrderContext(singleRouteParam(req.params.id));
       if (respondContextError(res, context)) return;
       const { builder } = context as any;
       if (builder?.status === "building") return res.status(409).json({ error: "انتظر اكتمال إنشاء المشروع" });
@@ -804,7 +805,7 @@ export function registerSaasBuilderRoutes(app: Express) {
   app.post(`${base}/splash`, featureGate, async (req, res) => {
     if (!requireAdmin(req, res)) return;
     try {
-      const context = await resolveOrderContext(req.params.id);
+      const context = await resolveOrderContext(singleRouteParam(req.params.id));
       if (respondContextError(res, context)) return;
       if (context.builder?.status === "building") return res.status(409).json({ error: "انتظر اكتمال إنشاء المشروع" });
       await new Promise<void>((resolve, reject) => logoUpload.single("splash")(req, res, error => error ? reject(error) : resolve()));
@@ -817,7 +818,7 @@ export function registerSaasBuilderRoutes(app: Express) {
   app.post(`${base}/palette`, featureGate, async (req, res) => {
     if (!requireAdmin(req, res)) return;
     try {
-      const context = await resolveOrderContext(req.params.id);
+      const context = await resolveOrderContext(singleRouteParam(req.params.id));
       if (respondContextError(res, context)) return;
       const { builder, order, project } = context as any;
       const file = localBuilderImage(configForGet(builder, order, project).logoUrl);
@@ -831,7 +832,7 @@ export function registerSaasBuilderRoutes(app: Express) {
   app.post(`${base}/preview`, featureGate, async (req, res) => {
     if (!requireAdmin(req, res)) return;
     try {
-      const context = await resolveOrderContext(req.params.id);
+      const context = await resolveOrderContext(singleRouteParam(req.params.id));
       if (respondContextError(res, context)) return;
       const { order, project, builder } = context as any;
       const tier = saasTierFromOrder(order);
@@ -861,7 +862,7 @@ export function registerSaasBuilderRoutes(app: Express) {
     let orderId = "";
     let originalProvisioningStatus = "";
     try {
-      const context = await resolveOrderContext(req.params.id);
+      const context = await resolveOrderContext(singleRouteParam(req.params.id));
       if (respondContextError(res, context)) return;
       const { order, project, builder: priorBuilder } = context as any;
       projectId = String(project._id);
@@ -1043,7 +1044,7 @@ export function registerSaasBuilderRoutes(app: Express) {
           orderId, projectId, type: channel, environment: "production",
           label: "SaaS generated system", keyHash: secret.keyHash, keyPrefix: secret.keyPrefix,
           publicIdentifier: `qrx_${channel}_${crypto.randomUUID()}`, apiBasePath: apiPath,
-          documentationPath: projectIntegrationDocsPath(), createdBy: (req.user as any)._id,
+          documentationPath: projectIntegrationDocsPath(), createdBy: requestUserId(req),
         });
         integrationEnv[`QIROX_${channel.toUpperCase()}_API_KEY`] = secret.rawKey;
         integrationEnv[`QIROX_${channel.toUpperCase()}_API_PATH`] = apiPath;
@@ -1138,7 +1139,7 @@ export function registerSaasBuilderRoutes(app: Express) {
     if (!requireAdmin(req, res)) return;
     let partnerLease = "";
     try {
-      const context = await resolveOrderContext(req.params.id);
+      const context = await resolveOrderContext(singleRouteParam(req.params.id));
       if (respondContextError(res, context)) return;
       const { order, project, builder } = context as any;
       const tier = saasTierFromOrder(order);
@@ -1163,11 +1164,11 @@ export function registerSaasBuilderRoutes(app: Express) {
         partnerLease = "";
         return res.status(409).json({ error: "عملية أخرى تعمل على إعداد هذا المشروع", code: "operationInProgress" });
       }
-      const allowedFeatures = saasFeaturesForTier(SAAS_FEATURES as any[], tier, config.extraFeatures);
+      const allowedFeatures = saasFeaturesForTier(SAAS_FEATURES, tier, config.extraFeatures);
       const publicFeatures = allowedFeatures
-        .map((feature) => String(feature.labelEn || feature.id || "").slice(0, 120));
+        .map((feature) => feature.labelEn.slice(0, 120));
       const featuresAr = allowedFeatures
-        .map((feature) => String(feature.labelAr || feature.id || "").slice(0, 120));
+        .map((feature) => feature.labelAr.slice(0, 120));
       const published = await publishProjectPartner({
         projectId: project._id,
         config: {

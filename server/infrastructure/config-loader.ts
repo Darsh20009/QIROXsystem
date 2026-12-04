@@ -11,6 +11,7 @@
 
 import {
   getAllConfigModules,
+  type ConfigModule,
   type ConfigValidationResult,
   type EnvBag,
 } from "../config/index";
@@ -43,7 +44,9 @@ export interface LoadedConfig {
  *             a plain object in tests).
  */
 export function loadAllConfigs(env: EnvBag = process.env): LoadedConfig {
-  const modules = getAllConfigModules();
+  // Each module's build and validate functions are paired; the union returned
+  // by getAllConfigModules cannot otherwise be invoked in a heterogeneous loop.
+  const modules: readonly ConfigModule<any>[] = getAllConfigModules();
   const values: Record<string, unknown> = {};
   const validation: ConfigValidationResult[] = [];
 

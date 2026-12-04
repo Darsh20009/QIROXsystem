@@ -230,9 +230,9 @@ export async function backfillLegacyProjectSubscriptions({
       if (!order) reason = "missing_order";
       else if (!client) reason = "missing_client";
       else if (!period) reason = "missing_or_unsupported_plan_period";
-      if (reason) {
+      if (reason || !order || !client || !period) {
         result.skipped++;
-        result.skippedProjects.push({ projectId, reason });
+        result.skippedProjects.push({ projectId, reason: reason || "missing_or_unsupported_plan_period" });
         continue;
       }
 

@@ -57,7 +57,7 @@ async function writeZip(files: GeneratedFile[], zipPath: string) {
     const fail = (error: unknown) => {
       if (settled) return;
       settled = true;
-      archive.abort();
+      archiver.abort();
       output.destroy();
       reject(error instanceof Error ? error : new Error(String(error)));
     };
