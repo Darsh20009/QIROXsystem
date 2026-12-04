@@ -1123,7 +1123,11 @@ export default function AdminOrders() {
         </div>
       </div>
 
-      {canSeeFinance && <HistoricalProjectsSection />}
+      {canSeeFinance && (
+        <HistoricalProjectsSection
+          canEdit={["admin", "manager", "owner"].includes(currentUser?.role || "")}
+        />
+      )}
 
       {/* Stats Row */}
       <div className="grid grid-cols-2 md:grid-cols-5 gap-3">

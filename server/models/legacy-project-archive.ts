@@ -9,6 +9,8 @@ const legacyProjectArchiveSchema = new mongoose.Schema({
   projectType: { type: String, default: "" },
   relatedLabel: { type: String, default: "" },
   subscriptionText: { type: String, default: "" },
+  subscriptionStatus: { type: String, enum: ["active", "expired", "not_started", "unknown"], default: "unknown" },
+  subscriptionExpiryText: { type: String, default: "" },
   daysRemaining: { type: Number, default: null },
   durationDays: { type: Number, default: null },
   projectStage: { type: String, default: "" },
@@ -21,6 +23,8 @@ const legacyProjectArchiveSchema = new mongoose.Schema({
   deliveryStatus: { type: String, enum: ["completed", "unknown"], default: "unknown" },
   deliveryConfirmedAt: { type: Date, default: null },
   deliveryConfirmationSource: { type: String, enum: ["user_confirmation"], default: undefined },
+  lastEditedAt: { type: Date, default: null },
+  lastEditedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
 }, {
   timestamps: true,
   collection: "legacy_project_archive",

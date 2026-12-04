@@ -1,16 +1,53 @@
-import { useEffect, useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { AlertCircle, CheckCircle2, Clock3, Search, RefreshCw } from "lucide-react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { AlertCircle, CheckCircle2, Clock3, Search, RefreshCw, Pencil, Save } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { useI18n } from "@/lib/i18n";
 import {
   fetchHistoricalProjects,
   HISTORICAL_PROJECTS_QUERY_KEY,
+  type HistoricalProjectRecord,
   type HistoricalProjectsResponse,
 } from "@/components/historical-projects";
 
-type Props = { endpoint?: string };
+type Props = { endpoint?: string; canEdit?: boolean };
+
+type EditForm = {
+  projectName: string;
+  sourceCode: string;
+  projectType: string;
+  relatedLabel: string;
+  assignedLabel: string;
+  contractAmount: string;
+  sourceDateText: string;
+  durationDays: string;
+  subscriptionStatus: HistoricalProjectRecord["subscriptionStatus"];
+  subscriptionExpiryText: string;
+};
+
+const emptyEditForm: EditForm = {
+  projectName: "",
+  sourceCode: "",
+  projectType: "",
+  relatedLabel: "",
+  assignedLabel: "",
+  contractAmount: "",
+  sourceDateText: "",
+  durationDays: "",
+  subscriptionStatus: "unknown",
+  subscriptionExpiryText: "",
+};
 
 function LoadingRows() {
   return <div className="space-y-2" aria-label="Loading completed projects">
@@ -18,15 +55,77 @@ function LoadingRows() {
   </div>;
 }
 
-export function HistoricalProjectsSection({ endpoint = "/api/admin/projects/historical" }: Props) {
+export function HistoricalProjectsSection({ endpoint = "/api/admin/projects/historical", canEdit = false }: Props) {
   const { lang, dir } = useI18n();
   const L = lang === "ar";
+  const queryClient = useQueryClient();
   const [search, setSearch] = useState("");
+  const [editingRecord, setEditingRecord] = useState<HistoricalProjectRecord | null>(null);
+  const [editForm, setEditForm] = useState<EditForm>(emptyEditForm);
+  const [saveError, setSaveError] = useState("");
   const { data, isLoading, isError, error, refetch, isFetching } = useQuery<HistoricalProjectsResponse>({
     queryKey: [...HISTORICAL_PROJECTS_QUERY_KEY, endpoint],
     queryFn: () => fetchHistoricalProjects(endpoint),
     retry: false,
   });
+  const editMutation = useMutation({
+    mutationFn: async () => {
+      if (!editingRecord) throw new Error(L ? "اختر مشروعاً أولاً" : "Choose a project first");
+      const amount = editForm.contractAmount.trim();
+      const days = editForm.durationDays.trim();
+      const parsedAmount = amount ? Number(amount) : null;
+      const parsedDays = days ? Number(days) : null;
+      if (parsedAmount !== null && (!Number.isFinite(parsedAmount) || parsedAmount < 0 || parsedAmount > 100_000_000)) {
+        throw new Error(L ? "أدخل قيمة عقد صحيحة" : "Enter a valid contract amount");
+      }
+      if (parsedDays !== null && (!Number.isInteger(parsedDays) || parsedDays < 0 || parsedDays > 3650)) {
+        throw new Error(L ? "أدخل مدة صحيحة بالأيام" : "Enter a valid duration in days");
+      }
+      const response = await fetch(`/api/admin/projects/historical/${editingRecord.id}`, {
+        method: "PATCH",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          projectName: editForm.projectName,
+          sourceCode: editForm.sourceCode,
+          projectType: editForm.projectType,
+          relatedLabel: editForm.relatedLabel,
+          assignedLabel: editForm.assignedLabel,
+          contractAmount: parsedAmount,
+          sourceDateText: editForm.sourceDateText,
+          durationDays: parsedDays,
+          subscriptionStatus: editForm.subscriptionStatus,
+          subscriptionExpiryText: editForm.subscriptionExpiryText,
+        }),
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(body.error || (L ? "تعذر حفظ التعديل" : "Could not save changes"));
+      return body;
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: HISTORICAL_PROJECTS_QUERY_KEY });
+      setEditingRecord(null);
+      setSaveError("");
+    },
+    onError: (error: Error) => setSaveError(error.message),
+  });
+
+  const openEditor = (record: HistoricalProjectRecord) => {
+    setEditingRecord(record);
+    setSaveError("");
+    setEditForm({
+      projectName: record.projectName || "",
+      sourceCode: record.sourceCode || "",
+      projectType: record.projectType || "",
+      relatedLabel: record.relatedLabel || "",
+      assignedLabel: record.assignedLabel || "",
+      contractAmount: record.contractAmount === null ? "" : String(record.contractAmount),
+      sourceDateText: record.sourceDateText || "",
+      durationDays: record.durationDays === null ? "" : String(record.durationDays),
+      subscriptionStatus: record.subscriptionStatus || "unknown",
+      subscriptionExpiryText: record.subscriptionExpiryText || "",
+    });
+  };
   useEffect(() => {
     if (new URLSearchParams(window.location.search).get("tab") === "historical") {
       document.getElementById("historical-projects")?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -37,7 +136,7 @@ export function HistoricalProjectsSection({ endpoint = "/api/admin/projects/hist
     const needle = search.trim().toLocaleLowerCase();
     if (!needle) return data?.records || [];
     return (data?.records || []).filter((record) =>
-      [record.projectName, record.sourceCode, record.projectType, record.projectStage]
+      [record.projectName, record.sourceCode, record.projectType, record.projectStage, record.relatedLabel]
         .some((value) => value?.toLocaleLowerCase().includes(needle)),
     );
   }, [data?.records, search]);
@@ -126,14 +225,35 @@ export function HistoricalProjectsSection({ endpoint = "/api/admin/projects/hist
                             {record.assignedLabel && <span>{L ? "المكلّفون:" : "Assigned:"} {record.assignedLabel}</span>}
                           </div>
                           <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-[10px] text-slate-500">
-                            {record.subscriptionText && <span>{L ? "الاشتراك:" : "Subscription:"} {record.subscriptionText}</span>}
+                             {record.subscriptionText && (
+                               <span>
+                                 {L ? "الاشتراك كما ورد:" : "Subscription in source:"}{" "}
+                                 {record.subscriptionStatus === "active"
+                                   ? (L ? "نشط في السجل" : "Active in record")
+                                   : record.subscriptionStatus === "expired"
+                                     ? (L ? "منتهٍ في السجل" : "Expired in record")
+                                     : record.subscriptionStatus === "not_started"
+                                       ? (L ? "لم يبدأ وفق السجل" : "Not started in record")
+                                       : (L ? "غير محدد" : "Unspecified")}
+                                 {record.subscriptionExpiryText ? ` · ${L ? "الانتهاء:" : "expiry:"} ${record.subscriptionExpiryText}` : ""}
+                               </span>
+                             )}
                             {record.sourceDateText && <span>{L ? "التاريخ:" : "Date:"} {record.sourceDateText}</span>}
                           </div>
+                           <p className="mt-1 text-[9px] text-slate-400">
+                             {L ? "هذه بيانات الاشتراك كما سُجّلت؛ لا تنشئ تحصيلاً أو تجديداً تلقائياً." : "Recorded subscription details only; this does not create a charge or automatic renewal."}
+                           </p>
                         </div>
                         <div className="shrink-0 rounded-xl bg-[#f4f6f8] px-3 py-2 md:min-w-[132px] md:text-end">
                           <p className="text-[10px] text-slate-500">{L ? "قيمة العقد" : "Contract value"}</p>
                           <p className="mt-0.5 text-sm font-black text-slate-900">{record.contractAmount === null ? (L ? "غير مذكورة" : "Not listed") : record.contractAmount.toLocaleString()}</p>
                           {record.contractAmount !== null && <p className="mt-0.5 text-[9px] leading-4 text-slate-500">{L ? "ليست دخلاً محصلاً · العملة غير مؤكدة" : "Not collected revenue · currency unverified"}</p>}
+                           {canEdit && (
+                             <Button variant="outline" size="sm" className="mt-2 h-8 gap-1.5 rounded-lg" onClick={() => openEditor(record)}>
+                               <Pencil className="h-3.5 w-3.5" />
+                               {L ? "تعديل" : "Edit"}
+                             </Button>
+                           )}
                         </div>
                       </div>
                     </article>
@@ -150,6 +270,81 @@ export function HistoricalProjectsSection({ endpoint = "/api/admin/projects/hist
           )}
         </div>
       </div>
+
+      <Dialog
+        open={!!editingRecord}
+        onOpenChange={(open) => {
+          if (!open && !editMutation.isPending) setEditingRecord(null);
+        }}
+      >
+        <DialogContent dir={dir} className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>{L ? "تعديل بيانات المشروع" : "Edit project details"}</DialogTitle>
+            <DialogDescription>
+              {L
+                ? "تُحفظ التعديلات في قائمة المشاريع. لا تغيّر هذه البيانات تحصيلًا ماليًا أو اشتراكًا تجاريًا."
+                : "Changes are saved in the project list. They do not create a payment or a live subscription."}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <EditField label={L ? "اسم المشروع" : "Project name"} className="sm:col-span-2">
+              <Input value={editForm.projectName} maxLength={160} onChange={(event) => setEditForm((current) => ({ ...current, projectName: event.target.value }))} />
+            </EditField>
+            <EditField label={L ? "رمز المصدر" : "Source code"}>
+              <Input value={editForm.sourceCode} maxLength={40} onChange={(event) => setEditForm((current) => ({ ...current, sourceCode: event.target.value }))} />
+            </EditField>
+            <EditField label={L ? "نوع المشروع" : "Project type"}>
+              <Input value={editForm.projectType} maxLength={120} onChange={(event) => setEditForm((current) => ({ ...current, projectType: event.target.value }))} />
+            </EditField>
+            <EditField label={L ? "التفاصيل كما وردت" : "Source details"}>
+              <Input value={editForm.relatedLabel} maxLength={200} onChange={(event) => setEditForm((current) => ({ ...current, relatedLabel: event.target.value }))} />
+            </EditField>
+            <EditField label={L ? "المكلّفون كما وردوا" : "Assigned staff as listed"}>
+              <Input value={editForm.assignedLabel} maxLength={200} onChange={(event) => setEditForm((current) => ({ ...current, assignedLabel: event.target.value }))} />
+            </EditField>
+            <EditField label={L ? "قيمة العقد دون عملة" : "Contract amount (currency unknown)"}>
+              <Input inputMode="decimal" value={editForm.contractAmount} onChange={(event) => setEditForm((current) => ({ ...current, contractAmount: event.target.value }))} placeholder={L ? "اتركه فارغاً إن لم يُذكر" : "Leave blank if not provided"} />
+            </EditField>
+            <EditField label={L ? "التاريخ كما ورد دون إضافة سنة" : "Source date, without adding a year"}>
+              <Input value={editForm.sourceDateText} maxLength={80} onChange={(event) => setEditForm((current) => ({ ...current, sourceDateText: event.target.value }))} />
+            </EditField>
+            <EditField label={L ? "مدة الاشتراك بالأيام" : "Subscription duration in days"}>
+              <Input inputMode="numeric" value={editForm.durationDays} onChange={(event) => setEditForm((current) => ({ ...current, durationDays: event.target.value }))} placeholder={L ? "اختياري" : "Optional"} />
+            </EditField>
+            <EditField label={L ? "حالة الاشتراك المسجلة" : "Recorded subscription status"}>
+              <Select value={editForm.subscriptionStatus} onValueChange={(value: EditForm["subscriptionStatus"]) => setEditForm((current) => ({ ...current, subscriptionStatus: value }))}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="active">{L ? "نشط وفق السجل" : "Active in record"}</SelectItem>
+                  <SelectItem value="expired">{L ? "منتهٍ وفق السجل" : "Expired in record"}</SelectItem>
+                  <SelectItem value="not_started">{L ? "لم يبدأ وفق السجل" : "Not started in record"}</SelectItem>
+                  <SelectItem value="unknown">{L ? "غير محدد" : "Unspecified"}</SelectItem>
+                </SelectContent>
+              </Select>
+            </EditField>
+            <EditField label={L ? "تاريخ الانتهاء كما ورد بلا سنة" : "Recorded expiry text, without a year"} className="sm:col-span-2">
+              <Textarea value={editForm.subscriptionExpiryText} maxLength={80} onChange={(event) => setEditForm((current) => ({ ...current, subscriptionExpiryText: event.target.value }))} rows={2} />
+            </EditField>
+          </div>
+          {saveError && <p role="alert" className="rounded-xl bg-rose-50 px-3 py-2 text-sm text-rose-800">{saveError}</p>}
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setEditingRecord(null)} disabled={editMutation.isPending}>{L ? "إلغاء" : "Cancel"}</Button>
+            <Button onClick={() => editMutation.mutate()} disabled={editMutation.isPending} className="gap-2">
+              {editMutation.isPending ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+              {editMutation.isPending ? (L ? "جارٍ الحفظ" : "Saving") : (L ? "حفظ التعديلات" : "Save changes")}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </section>
+  );
+}
+
+function EditField({ label, className = "", children }: { label: string; className?: string; children: ReactNode }) {
+  return (
+    <div className={`space-y-1.5 ${className}`}>
+      <Label className="text-xs text-slate-600">{label}</Label>
+      {children}
+    </div>
   );
 }

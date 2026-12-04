@@ -26,7 +26,11 @@ import { registerMailRoutes } from "./domains/mail";
 import { registerDraftProjectRoutes } from "./domains/draft-projects/routes";
 import { registerSaasBuilderRoutes } from "./domains/saas-builder/routes";
 import { registerProjectBrandingRoutes } from "./domains/saas-builder/branding-routes";
-import { createHistoricalProjectsHandler, HISTORICAL_PROJECT_ROUTES } from "./domains/legacy-project-archive/visibility";
+import {
+  createHistoricalProjectEditHandler,
+  createHistoricalProjectsHandler,
+  HISTORICAL_PROJECT_ROUTES,
+} from "./domains/legacy-project-archive/visibility";
 import {
   ensureGitHubRepository,
   githubFetch,
@@ -12585,6 +12589,27 @@ export async function registerRoutes(
     },
     onError: (error: any) => {
       console.error("[LegacyProjectArchive] list failed:", error?.message || error);
+    },
+  }));
+
+  app.patch("/api/admin/projects/historical/:id", createHistoricalProjectEditHandler({
+    isEnabled: async () => {
+      const { getFlags, FeatureFlag } = await import("./infrastructure");
+      return getFlags().isEnabled(FeatureFlag.LEGACY_PROJECT_ARCHIVE_V1);
+    },
+    updateRecord: async (id, patch, editorId) => {
+      const { LegacyProjectArchiveModel } = await import("./models");
+      return await LegacyProjectArchiveModel.findOneAndUpdate(
+        { _id: id, sourceBatch: "user-project-snapshot-v1" },
+        {
+          $set: { ...patch, lastEditedBy: editorId },
+          $currentDate: { lastEditedAt: true },
+        },
+        { new: true, runValidators: true },
+      ).lean() as any;
+    },
+    onError: (error: any) => {
+      console.error("[LegacyProjectArchive] edit failed:", error?.message || error);
     },
   }));
 
