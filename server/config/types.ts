@@ -29,8 +29,8 @@ export interface ConfigIssue {
   field: string;
   /** Human-readable description of what is wrong or missing. */
   message: string;
-  /** Severity: missing required value vs. suspicious but non-fatal value. */
-  severity: "error" | "warning";
+  /** Severity: blocking, non-fatal, or informational. */
+  severity: "error" | "warning" | "info";
 }
 
 /**

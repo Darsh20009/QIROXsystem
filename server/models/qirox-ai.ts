@@ -13,6 +13,8 @@ export interface IKnowledgeDoc extends Document {
   /** Token frequency map as JSON string (for BM25) */
   termFreqJson: string;
   docLength: number;
+  /** Optional semantic vector; excluded from default query results. */
+  embedding?: number[];
   createdAt: Date;
   updatedAt: Date;
 }

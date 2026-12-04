@@ -12,6 +12,7 @@
 import {
   type EnvBag,
   type ConfigModule,
+  type ConfigIssue,
   type ConfigValidationResult,
   envInt,
   validResult,
@@ -48,8 +49,8 @@ export interface OpenAiConfig {
 export interface AiConfig {
   /**
    * Active provider.
-   * "openai" when OPENAI_API_KEY is set.
-   * "disabled" when not set.
+   * "local" is the default; "openai" is opt-in; "disabled" means an
+   * explicitly requested external provider is missing its credential.
    */
   provider: AiProvider;
 
@@ -109,7 +110,7 @@ export function buildAiConfig(env: EnvBag = process.env): AiConfig {
 // ── Validator ─────────────────────────────────────────────────────────────────
 
 export function validateAiConfig(config: AiConfig): ConfigValidationResult {
-  const issues = [];
+  const issues: ConfigIssue[] = [];
   if (!config.enabled) {
     issues.push({ field: "ai.provider", message: "No external provider configured — local AI is active", severity: "info" as const });
   }

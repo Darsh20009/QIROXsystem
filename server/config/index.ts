@@ -58,7 +58,7 @@ export type { PaymentsConfig, PaypalConfig, PaymobConfig } from "./payments";
 
 // ── AI ────────────────────────────────────────────────────────────────────────
 export { buildAiConfig, validateAiConfig, aiConfigModule, AI_DEFAULTS } from "./ai";
-export type { AiConfig, AiProvider, OpenAiConfig, MoonshotConfig } from "./ai";
+export type { AiConfig, AiProvider, OpenAiConfig } from "./ai";
 
 // ── Apple ─────────────────────────────────────────────────────────────────────
 export { buildAppleConfig, validateAppleConfig, appleConfigModule, APPLE_DEFAULTS } from "./apple";
