@@ -13,6 +13,8 @@ The user chose a separate historical archive and confirmed the amounts beside pr
 
 The user subsequently explicitly approved all supplied project records and requested their visibility in the main projects page as well as finance. Keep their historical storage and accounting separation; an archive-only location is not sufficient for discoverability.
 
+The user confirmed that all 26 supplied projects have been delivered and are complete. This confirms delivery status only; it does not establish payment, customer ownership, or the missing year/currency.
+
 **Why:** Contract value does not establish collected revenue; mixing these records into paid invoices would misstate the finances.
 
-**How to apply:** Keep supplied historical contracts separate from revenue/profit until payment evidence is provided. Do not infer missing currency or date years.
+**How to apply:** Show the 26 as completed projects in the normal admin project view. Keep contract values separate from collected revenue until payment evidence is provided. Do not assign a customer without a source match or infer missing currency/date years.
