@@ -1,5 +1,5 @@
 import type { Express, Request, Response } from "express";
-import type { Server as HttpServer } from "http";
+import type { IncomingMessage, Server as HttpServer, ServerResponse } from "node:http";
 import crypto from "crypto";
 import mongoose from "mongoose";
 import path from "path";
@@ -179,7 +179,7 @@ async function inspectProjectEnvironment(projectId: string, existingKeys: Set<st
 }
 
 function requireAuth(req: Request, res: Response): any {
-  if (!req.isAuthenticated?.() || !(req as any).user) {
+  if (!(req as any).isAuthenticated?.() || !(req as any).user) {
     res.status(401).json({ error: "يجب تسجيل الدخول" });
     return null;
   }
@@ -409,12 +409,13 @@ async function getOpenAIClient() {
   return { client: _oaiSB(), model: "gpt-4o" };
 }
 
-const proxyCache = new Map<string, ReturnType<typeof createProxyMiddleware>>();
+type SandboxPreviewProxy = ReturnType<typeof createProxyMiddleware<IncomingMessage, ServerResponse>>;
+const proxyCache = new Map<string, SandboxPreviewProxy>();
 
 function getOrCreateProxy(port: number, projectId: string, websocket = false, preserveBasePath = false) {
   const cacheKey = `${projectId}:${port}${websocket ? ":ws" : ""}${preserveBasePath ? ":scoped" : ""}`;
   if (proxyCache.has(cacheKey)) return proxyCache.get(cacheKey)!;
-  const proxy = createProxyMiddleware({
+  const proxy = createProxyMiddleware<IncomingMessage, ServerResponse>({
     target: `http://127.0.0.1:${port}`,
     changeOrigin: true,
     xfwd: true,
@@ -1693,12 +1694,16 @@ ${activeMode === "edit" ? "المطلوب تعديل الكود الموجود �
       const selectedBranch = normalizeGitBranch(branch);
       await replaceDirectoryFromClone(
         dir,
-        async (temporaryPath) => simpleGit().clone(urls.cloneUrl, temporaryPath, ["--branch", selectedBranch, "--depth", "1"]),
+        async (temporaryPath) => {
+          await simpleGit().clone(urls.cloneUrl, temporaryPath, ["--branch", selectedBranch, "--depth", "1"]);
+        },
         async () => {
           await syncDiskToDb(pid, ctx.project._id);
           await inferProjectCommands(pid, ctx.project._id);
         },
-        async () => syncDiskToDb(pid, ctx.project._id),
+        async () => {
+          await syncDiskToDb(pid, ctx.project._id);
+        },
       );
 
       await SandboxProjectModel.findByIdAndUpdate(ctx.project._id, {
@@ -1747,7 +1752,9 @@ ${activeMode === "edit" ? "المطلوب تعديل الكود الموجود �
           await syncDiskToDb(pid, ctx.project._id);
           await inferProjectCommands(pid, ctx.project._id);
         },
-        async () => syncDiskToDb(pid, ctx.project._id),
+        async () => {
+          await syncDiskToDb(pid, ctx.project._id);
+        },
       );
 
       await SandboxProjectModel.findByIdAndUpdate(ctx.project._id, {
@@ -1863,8 +1870,9 @@ ${activeMode === "edit" ? "المطلوب تعديل الكود الموجود �
       const project = await SandboxProjectModel.findById(req.params.id);
       if (!project || !project.port) return res.status(404).send("المشروع غير متاح");
 
-      const isOwner = req.isAuthenticated?.() && String((req as any).user?._id) === String(project.ownerId);
-       const isAdmin = req.isAuthenticated?.() && ["admin", "manager", "cto"].includes((req as any).user?.role);
+      const authenticated = Boolean((req as any).isAuthenticated?.());
+      const isOwner = authenticated && String((req as any).user?._id) === String(project.ownerId);
+       const isAdmin = authenticated && ["admin", "manager", "cto"].includes((req as any).user?.role);
        const cookieName = `qirox_preview_${project._id}`;
        const { sandboxPreviewCookie } = await import("./sandbox-preview-cookie");
        const grant = verifyPreviewToken(String(req.query.token || "")) || verifyPreviewToken(sandboxPreviewCookie(req.headers.cookie, String(project._id)));

@@ -1,4 +1,5 @@
 import { createProxyMiddleware } from "http-proxy-middleware";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { rewriteSandboxPreviewPath } from "./sandbox-preview-path";
 
 export function privatePreviewHeaders(origin: string, projectId: string) {
@@ -24,7 +25,8 @@ export function privatePreviewHeaders(origin: string, projectId: string) {
   };
 }
 
-const previewProxies = new Map<string, ReturnType<typeof createProxyMiddleware>>();
+type PreviewProxy = ReturnType<typeof createProxyMiddleware<IncomingMessage, ServerResponse>>;
+const previewProxies = new Map<string, PreviewProxy>();
 export function createPrivatePreviewProxy(options: {
   projectId: string; target: string; token: string; origin: string; preserveBasePath: boolean;
 }) {
@@ -46,7 +48,7 @@ export function createPrivatePreviewProxy(options: {
   const cacheKey = `${options.projectId}:${options.target}:${options.preserveBasePath ? "base" : "root"}`;
   const cached = previewProxies.get(cacheKey);
   if (cached) return cached;
-  const proxy = createProxyMiddleware({
+  const proxy = createProxyMiddleware<IncomingMessage, ServerResponse>({
     target: options.target, changeOrigin: true, xfwd: false,
     ws: false, // Only the separately authorized upgrade handler may proxy WS.
     timeout: 35_000,

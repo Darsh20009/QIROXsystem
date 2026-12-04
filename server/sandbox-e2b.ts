@@ -1,6 +1,8 @@
 import mongoose from "mongoose";
 import type { Sandbox, SandboxOpts, CommandHandle } from "e2b";
-import { getFlags, FeatureFlag } from "./infrastructure";
+import { container } from "./infrastructure/container";
+import { TOKENS } from "./infrastructure/tokens";
+import { FeatureFlag, type FeatureFlagEngine } from "./infrastructure/feature-flags";
 import { sanitizeCommand, recordSandboxLog } from "./sandbox-runner";
 import { E2B_TRIAL, RemoteExecutionError, collectRuntimeFiles } from "./sandbox-e2b-policy";
 import { E2BRuntime, type RemoteLease, type RemoteLeaseStore, type RemoteProvider, type RemoteSandbox } from "./sandbox-e2b-runtime";
@@ -14,6 +16,10 @@ const slotSchema = new mongoose.Schema({
 }, { timestamps: true });
 const Slot = mongoose.models.SandboxE2BSlot || mongoose.model("SandboxE2BSlot", slotSchema);
 const SLOT_ID = "trial-0";
+
+function getFlags() {
+  return container.resolve<FeatureFlagEngine>(TOKENS.FeatureFlags);
+}
 
 export function getE2BAvailability() {
   const configured = Boolean(process.env.E2B_API_KEY);
