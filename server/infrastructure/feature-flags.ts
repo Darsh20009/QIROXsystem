@@ -147,7 +147,8 @@ export class FeatureFlagEngine {
     // Remote execution has external usage costs; keep explicitly off until
     // the owner authorizes the isolated trial.
     [FeatureFlag.QIROX_BUILD_E2B_V2, false],
-    [FeatureFlag.LEGACY_PROJECT_ARCHIVE_V1, false],
+    // Owner approved presenting the verified imported project records as completed work.
+    [FeatureFlag.LEGACY_PROJECT_ARCHIVE_V1, true],
 
     // Role-based daily brief — off until QA enables it.
     [FeatureFlag.DAILY_ROLE_BRIEF,     false],

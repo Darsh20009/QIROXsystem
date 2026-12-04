@@ -12,7 +12,7 @@ import { apiRequest } from "@/lib/queryClient";
 import { fetchHistoricalProjects, LEGACY_PROJECT_ARCHIVE_QUERY_KEY, type HistoricalProjectsResponse } from "@/components/historical-projects";
 import { useToast } from "@/hooks/use-toast";
 import {
-  Loader2, Wallet, TrendingUp, Users, CreditCard, Clock, Ban, Plus, Trash2, Archive,
+  Loader2, Wallet, TrendingUp, Users, CreditCard, Clock, Ban, Plus, Trash2,
   BarChart3, FileText, Building2, ShoppingBag, AlertCircle, CheckCircle, XCircle, Mail,
   TrendingDown, Percent, ChevronDown, ChevronUp, Search, Globe, Layers,
   UtensilsCrossed, GraduationCap, Heart, Coffee, Home, Dumbbell, ShoppingCart,
@@ -338,7 +338,7 @@ export default function AdminFinance() {
     { key: "ledger",       label: L ? "السجل المالي" : "P&L Ledger",       icon: CreditCard },
     { key: "projects",     label: L ? "دفعات المشاريع" : "Payments",       icon: FileText },
     { key: "systems",      label: L ? "حسب النظام" : "By System",          icon: Layers },
-    ...(legacyArchive?.enabled ? [{ key: "legacyArchive", label: L ? "أرشيف المشاريع" : "Project Archive", icon: Archive }] : []),
+    ...(legacyArchive?.enabled ? [{ key: "legacyArchive", label: L ? "المشاريع المكتملة" : "Completed Projects", icon: CheckCircle2 }] : []),
     { key: "profits",      label: L ? "أرباح المشاريع" : "Profits",        icon: TrendingUp },
     { key: "expenses",     label: L ? "المصاريف" : "Expenses",             icon: ShoppingBag },
     { key: "email",        label: L ? "نظام البريد" : "Email System",      icon: Mail },
@@ -450,37 +450,32 @@ export default function AdminFinance() {
         </Card>
       </div>
 
-      {/* Historical source records are intentionally kept outside the live finance ledger. */}
+      {/* Completed project contract values are shown separately from collected income. */}
       {canSeeHistoricalProjects && <section className="flex flex-col gap-4 rounded-3xl border border-slate-900/10 bg-[#f4f6f8] p-5 md:flex-row md:items-center md:justify-between md:px-6" data-testid="historical-finance-summary">
         <div className="flex items-start gap-3">
           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[#182b43] text-white">
-            <Archive className="h-5 w-5" />
+            <CheckCircle2 className="h-5 w-5" />
           </div>
           <div>
-            <p className="text-sm font-bold text-slate-900">{L ? "سجل المشاريع التاريخي" : "Historical project register"}</p>
+            <p className="text-sm font-bold text-slate-900">{L ? "قيمة عقود المشاريع المكتملة" : "Completed project contract values"}</p>
             <p className="mt-1 max-w-2xl text-xs leading-5 text-slate-600">
               {L
-                ? "مرجع مستقل عن الطلبات والفواتير والإيرادات. المبالغ المعروفة كما وردت في المصدر، والعملة والتحصيل غير مثبتين."
-                : "A separate reference—not orders, invoices or revenue. Known amounts are transcribed from the source; currency and collection are not established."}
+                ? "إجمالي منفصل عن الدخل المحصّل؛ قيمة العقد لا تثبت التحصيل، والعملة غير مؤكدة."
+                : "A separate total from collected income. Contract value does not confirm collection, and the currency is unverified."}
             </p>
             {legacyArchiveLoading && <div className="mt-2 h-3 w-44 animate-pulse rounded bg-slate-900/10" />}
             {legacyArchiveError && (
               <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-rose-800">
-                <span>{L ? "تعذر تحميل ملخص السجل." : "Could not load the archive summary."} {legacyArchiveQueryError instanceof Error ? legacyArchiveQueryError.message : ""}</span>
+                <span>{L ? "تعذر تحميل ملخص المشاريع المكتملة." : "Could not load completed project totals."} {legacyArchiveQueryError instanceof Error ? legacyArchiveQueryError.message : ""}</span>
                 <button onClick={() => refetchLegacyArchive()} className="font-bold underline underline-offset-2">{L ? "إعادة المحاولة" : "Retry"}</button>
               </div>
             )}
-            {!legacyArchiveLoading && !legacyArchiveError && legacyArchive && !legacyArchive.enabled && (
-              <p className="mt-2 text-xs font-medium text-amber-800">
-                {L ? "العرض غير مفعّل حالياً. يمكن لمسؤول النظام تفعيله." : "The archive display is off. A system administrator can enable it."}
-              </p>
-            )}
             {legacyArchive?.enabled && (
               <p className="mt-2 text-xs font-semibold text-slate-700">
-                {legacyArchive.recordCount} {L ? "مشروع تاريخي" : "historical projects"}
+                {legacyArchive.records.filter((record) => record.deliveryStatus === "completed").length} {L ? "مشروع مكتمل" : "completed projects"}
                 <span className="mx-2 text-slate-300">·</span>
-                {L ? "إجمالي قيمة العقود المذكورة:" : "Known contract total:"} {legacyArchive.contractValueTotal.toLocaleString()}
-                <span className="ms-1 font-normal text-slate-500">{L ? "بوحدات المصدر" : "source units"}</span>
+                {L ? "إجمالي قيمة العقود:" : "Total contract value:"} {legacyArchive.contractValueTotal.toLocaleString()}
+                <span className="ms-1 font-normal text-slate-500">{L ? "العملة غير مؤكدة · ليست دخلاً محصلاً" : "currency unverified · not collected income"}</span>
               </p>
             )}
           </div>
@@ -494,10 +489,10 @@ export default function AdminFinance() {
             params.set("tab", "legacyArchive");
             window.history.replaceState({}, "", `${window.location.pathname}?${params.toString()}`);
           }}
-          data-testid="button-open-historical-archive"
+          data-testid="button-open-completed-projects"
         >
-          <Archive className="h-4 w-4" />
-          {L ? "فتح الأرشيف" : "Open archive"}
+          <CheckCircle2 className="h-4 w-4" />
+          {L ? "عرض المشاريع المكتملة" : "View completed projects"}
         </Button>
       </section>}
 
@@ -905,25 +900,21 @@ export default function AdminFinance() {
         </div>
       )}
 
-      {canSeeHistoricalProjects && activeTab === "legacyArchive" && (legacyArchiveLoading || legacyArchiveError || !legacyArchive?.enabled) && (
-        <section className="rounded-3xl border border-slate-900/10 bg-[#f4f6f8] p-6" data-testid="legacy-archive-state">
-          {legacyArchiveLoading ? (
-            <div className="space-y-3" aria-label="Loading archive">
+      {canSeeHistoricalProjects && activeTab === "legacyArchive" && (legacyArchiveLoading || legacyArchiveError) && (
+        <section className="rounded-3xl border border-slate-900/10 bg-[#f4f6f8] p-6" data-testid="completed-projects-state">
+          {legacyArchiveLoading && (
+            <div className="space-y-3" aria-label="Loading completed projects">
               <div className="h-5 w-56 animate-pulse rounded bg-slate-900/10" />
               <div className="h-16 animate-pulse rounded-2xl bg-slate-900/[0.04]" />
             </div>
-          ) : legacyArchiveError ? (
+          )}
+          {legacyArchiveError && (
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div>
-                <p className="font-bold text-slate-900">{L ? "تعذر تحميل الأرشيف التاريخي" : "Could not load the historical archive"}</p>
+                <p className="font-bold text-slate-900">{L ? "تعذر تحميل المشاريع المكتملة" : "Could not load completed projects"}</p>
                 <p className="mt-1 text-xs text-slate-600">{legacyArchiveQueryError instanceof Error ? legacyArchiveQueryError.message : (L ? "تحقق من الاتصال والصلاحيات." : "Check connectivity and access permissions.")}</p>
               </div>
               <Button variant="outline" onClick={() => refetchLegacyArchive()}>{L ? "إعادة المحاولة" : "Retry"}</Button>
-            </div>
-          ) : (
-            <div>
-              <p className="font-bold text-slate-900">{L ? "عرض الأرشيف غير مفعّل" : "Archive display is disabled"}</p>
-              <p className="mt-1 text-xs text-slate-600">{L ? "هذا السجل متاح للأدوار المخوّلة عند تفعيل الإعداد من مسؤول النظام." : "This register is available to authorized roles when its setting is enabled by a system administrator."}</p>
             </div>
           )}
         </section>
@@ -935,30 +926,30 @@ export default function AdminFinance() {
             <div className="flex flex-col gap-5 md:flex-row md:items-end md:justify-between">
               <div>
                 <div className="mb-2 flex items-center gap-2 text-xs font-semibold text-black/45">
-                  <Archive className="h-4 w-4" />
-                  {L ? "سجلات مقدمة من ملفك" : "Records from your supplied file"}
+                  <CheckCircle2 className="h-4 w-4" />
+                  {L ? "مشاريع تم تسليمها" : "Delivered projects"}
                 </div>
                 <h2 className="text-xl font-black text-black">
-                  {L ? "أرشيف المشاريع التاريخي" : "Historical project archive"}
+                  {L ? "المشاريع المكتملة" : "Completed projects"}
                 </h2>
                 <p className="mt-1 max-w-2xl text-xs leading-6 text-black/50">
                   {L
-                    ? "قيمة العقد كما وردت في الملف، وليست دليلاً على التحصيل. الأرقام هنا منفصلة عن الإيرادات والأرباح."
-                    : "Contract values as supplied; they do not confirm collection and are separate from revenue and profit."}
+                    ? "قيمة العقد ليست دخلاً محصلاً، والعملة غير مؤكدة. يظهر الإجمالي هنا منفصلاً عن الإيرادات والأرباح."
+                    : "Contract values are not collected income, and the currency is unverified. This total is separate from revenue and profit."}
                 </p>
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div className="rounded-2xl bg-black px-4 py-3 text-white">
-                  <p className="text-[10px] text-white/55">{L ? "إجمالي قيمة العقود المذكورة" : "Known contract value"}</p>
+                  <p className="text-[10px] text-white/55">{L ? "إجمالي قيمة عقود المشاريع المكتملة" : "Completed project contract value"}</p>
                   <p className="mt-1 text-xl font-black" data-testid="archive-contract-value">
                     {legacyArchive.contractValueTotal.toLocaleString()}
                   </p>
-                  <p className="text-[10px] text-white/45">{L ? "بالوحدة الواردة في الملف" : "In source units"}</p>
+                  <p className="text-[10px] text-white/45">{L ? "العملة غير مؤكدة · غير مدرجة ضمن الدخل المحصّل" : "Currency unverified · excluded from collected income"}</p>
                 </div>
                 <div className="rounded-2xl border border-black/[0.08] px-4 py-3">
-                  <p className="text-[10px] text-black/50">{L ? "المشاريع المسجلة" : "Archived projects"}</p>
+                  <p className="text-[10px] text-black/50">{L ? "المشاريع المكتملة" : "Completed projects"}</p>
                   <p className="mt-1 text-xl font-black text-black" data-testid="archive-project-count">
-                    {legacyArchive.recordCount}
+                    {legacyArchive.records.filter((record) => record.deliveryStatus === "completed").length}
                   </p>
                   <p className="text-[10px] text-black/45">
                     {legacyArchive.pricedRecordCount} {L ? "بقيمة مذكورة" : "with a listed value"}
@@ -970,8 +961,8 @@ export default function AdminFinance() {
             </div>
             <p className="mt-4 rounded-xl bg-black/[0.035] px-4 py-3 text-[11px] leading-5 text-black/55">
               {L
-                ? "العملة وسنوات التواريخ غير محددة في المصدر؛ نحفظها كما ظهرت ولا نربط الأسماء بحسابات عملاء أو مستودعات."
-                : "Currency and date years were not specified; source labels are preserved without linking customer accounts or repositories."}
+                ? "العملة غير مؤكدة. نحافظ على نص الاشتراك والتواريخ كما وردت دون إضافة سنة أو ربط المشاريع بحسابات عملاء."
+                : "Currency is unverified. Subscription text and dates are preserved as supplied without adding a year or associating projects with customer accounts."}
             </p>
           </div>
 
@@ -980,35 +971,35 @@ export default function AdminFinance() {
               <article
                 key={record.id}
                 className="rounded-2xl border border-black/[0.07] bg-white p-4 md:p-5"
-                data-testid={`legacy-project-${record.sourceCode.replace(/[^a-zA-Z0-9]/g, "") || record.id}`}
+                data-testid={`completed-project-${record.sourceCode.replace(/[^a-zA-Z0-9]/g, "") || record.id}`}
               >
                 <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <h3 className="text-sm font-bold text-black">{record.projectName}</h3>
-                      <Badge variant="outline" className="text-[10px]">{record.sourceCode || (L ? "بلا رقم في الملف" : "Unnumbered in source")}</Badge>
-                      <Badge variant="outline" className="text-[10px]">{record.projectStage}</Badge>
-                      <Badge variant="outline" className={`gap-1 text-[10px] ${record.approvalStatus === "approved" ? "border-emerald-800/20 bg-emerald-50 text-emerald-800" : "border-amber-800/20 bg-amber-50 text-amber-800"}`}>
-                        {record.approvalStatus === "approved" ? <CheckCircle2 className="h-3 w-3" /> : <Clock className="h-3 w-3" />}
-                        {record.approvalStatus === "approved" ? (L ? "موافق عليه" : "Approved") : (L ? "قيد الاعتماد" : "Approval pending")}
-                        {record.approvedAt ? ` · ${record.approvedAt}` : ""}
+                      {record.sourceCode ? <Badge variant="outline" className="text-[10px]">{record.sourceCode}</Badge> : null}
+                      <Badge variant="outline" className="text-[10px]">{record.deliveryStatus === "completed" ? (L ? "مكتمل" : "Completed") : record.projectStage}</Badge>
+                      <Badge variant="outline" className={`gap-1 text-[10px] ${record.deliveryStatus === "completed" ? "border-emerald-800/20 bg-emerald-50 text-emerald-800" : "border-amber-800/20 bg-amber-50 text-amber-800"}`}>
+                        {record.deliveryStatus === "completed" ? <CheckCircle2 className="h-3 w-3" /> : <Clock className="h-3 w-3" />}
+                        {record.deliveryStatus === "completed" ? (L ? "مكتمل" : "Completed") : (L ? "التسليم غير مؤكد" : "Delivery unconfirmed")}
                       </Badge>
                     </div>
                     <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-black/50">
                       <span>{record.projectType || "—"}</span>
-                      {record.relatedLabel ? <span>{L ? "النص الآخر:" : "Additional source label:"} {record.relatedLabel}</span> : null}
-                      {record.assignedLabel ? <span>{L ? "المكلفون كما وردوا:" : "Assigned names as supplied:"} {record.assignedLabel}</span> : null}
+                      {record.relatedLabel ? <span>{L ? "تفصيل:" : "Detail:"} {record.relatedLabel}</span> : null}
+                      {record.assignedLabel ? <span>{L ? "المكلّفون:" : "Assigned:"} {record.assignedLabel}</span> : null}
                     </div>
                     <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[10px] text-black/40">
                       {record.subscriptionText ? <span>{L ? "الاشتراك:" : "Subscription:"} {record.subscriptionText}</span> : null}
-                      {record.sourceDateText ? <span>{L ? "تاريخ المصدر:" : "Source date:"} {record.sourceDateText}</span> : null}
+                      {record.sourceDateText ? <span>{L ? "التاريخ:" : "Date:"} {record.sourceDateText}</span> : null}
                     </div>
                   </div>
                   <div className="shrink-0 md:text-left">
-                    <p className="text-[10px] text-black/45">{L ? "قيمة العقد في المصدر" : "Source contract value"}</p>
+                    <p className="text-[10px] text-black/45">{L ? "قيمة العقد" : "Contract value"}</p>
                     <p className="mt-1 text-base font-black text-black">
                       {record.contractAmount === null ? (L ? "غير مذكورة" : "Not listed") : record.contractAmount.toLocaleString()}
                     </p>
+                    {record.contractAmount !== null && <p className="mt-0.5 text-[9px] leading-4 text-black/45">{L ? "ليس دخلاً محصلاً · العملة غير مؤكدة" : "Not collected income · currency unverified"}</p>}
                   </div>
                 </div>
               </article>

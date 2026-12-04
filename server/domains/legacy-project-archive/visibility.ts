@@ -11,6 +11,8 @@ type HistoricalRecord = {
   contractAmount: number | null;
   approvalStatus?: string;
   approvedAt?: Date | string | null;
+  deliveryStatus?: string;
+  deliveryConfirmedAt?: Date | string | null;
   [field: string]: unknown;
 };
 
@@ -35,6 +37,8 @@ export function historicalProjectsResponse(records: HistoricalRecord[], enabled 
       sourceDateText: record.sourceDateText || "",
       approvalStatus: record.approvalStatus === "approved" ? "approved" : "pending",
       approvedAt: record.approvedAt ? new Date(record.approvedAt).toISOString() : null,
+      deliveryStatus: record.deliveryStatus === "completed" ? "completed" : "unknown",
+      deliveryConfirmedAt: record.deliveryConfirmedAt ? new Date(record.deliveryConfirmedAt).toISOString() : null,
     })),
   };
 }

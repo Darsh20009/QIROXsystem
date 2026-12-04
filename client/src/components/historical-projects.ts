@@ -13,6 +13,8 @@ export type HistoricalProjectRecord = {
   sourceDateText: string;
   approvalStatus: "approved" | "pending";
   approvedAt: string | null;
+  deliveryStatus: "completed" | "unknown";
+  deliveryConfirmedAt: string | null;
 };
 
 export type HistoricalProjectsResponse = {

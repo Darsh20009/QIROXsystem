@@ -7,6 +7,7 @@ import {
   historicalProjectsResponse,
   HISTORICAL_PROJECT_ROUTES,
 } from "./domains/legacy-project-archive/visibility";
+import { FeatureFlag, FeatureFlagEngine } from "./infrastructure/feature-flags";
 
 test("archive totals contract values separately and skips missing source amounts", () => {
   const summary = summarizeLegacyProjectArchive([
@@ -33,19 +34,32 @@ test("empty archive has no contract total", () => {
   });
 });
 
+test("approved project register is enabled by default on fresh deployments", () => {
+  assert.equal(new FeatureFlagEngine({}).isEnabled(FeatureFlag.LEGACY_PROJECT_ARCHIVE_V1), true);
+});
+
 test("historical visibility preserves missing values and separates approval from payment", () => {
   const response = historicalProjectsResponse([{
     _id: "test-record",
     contractAmount: null,
     approvalStatus: "approved",
     approvedAt: new Date("2026-12-04T00:00:00Z"),
+    deliveryStatus: "completed",
+    deliveryConfirmedAt: new Date("2026-12-04T00:00:00Z"),
     internalSecret: "must-not-be-exposed",
   }]);
   assert.equal(response.approvedRecordCount, 1);
   assert.equal(response.records[0].contractAmount, null);
   assert.equal(response.records[0].approvalStatus, "approved");
+  assert.equal(response.records[0].deliveryStatus, "completed");
+  assert.equal(response.records[0].deliveryConfirmedAt, "2026-12-04T00:00:00.000Z");
   assert.equal("paymentStatus" in response.records[0], false);
   assert.equal("internalSecret" in response.records[0], false);
+  const unconfirmedDelivery = historicalProjectsResponse([{
+    _id: "unconfirmed",
+    contractAmount: 700,
+  }]);
+  assert.equal(unconfirmedDelivery.records[0].deliveryStatus, "unknown");
   assert.equal("revenue" in response, false);
   assert.equal(response.contractValueTotal, 0);
 });
