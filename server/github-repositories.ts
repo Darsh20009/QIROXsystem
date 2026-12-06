@@ -1,6 +1,7 @@
 import type { Request } from "express";
 import fs from "fs";
 import path from "path";
+import { decryptGitHubToken, encryptGitHubToken, isEncryptedGitHubToken } from "./github-token-crypto";
 
 const GITHUB_API_URL = "https://api.github.com";
 
@@ -155,7 +156,7 @@ export async function resolveGitHubToken(req?: Request, preferManaged = false, u
   const managedToken = String(process.env.GITHUB_PERSONAL_ACCESS_TOKEN || "");
   if (preferManaged && managedToken) return managedToken;
   const sessionToken = request?.session?.githubDeployToken;
-  if (sessionToken && !userId) return String(sessionToken);
+  if (sessionToken && !userId) return decryptGitHubToken(sessionToken);
 
   const user = request?.user;
   const resolvedUserId = userId || user?._id || user?.id;
@@ -163,7 +164,17 @@ export async function resolveGitHubToken(req?: Request, preferManaged = false, u
     try {
       const { UserModel } = await import("./models");
       const stored = await UserModel.findById(resolvedUserId).select("+githubDeployToken").lean() as any;
-      if (stored?.githubDeployToken) return String(stored.githubDeployToken);
+      if (stored?.githubDeployToken) {
+        const token = decryptGitHubToken(stored.githubDeployToken);
+        if (!isEncryptedGitHubToken(stored.githubDeployToken)) {
+          try {
+            await UserModel.findByIdAndUpdate(resolvedUserId, { githubDeployToken: encryptGitHubToken(token) });
+          } catch {
+            // Preserve compatibility for legacy rows if encryption is not configured.
+          }
+        }
+        return token;
+      }
     } catch {
       // The managed token remains a valid fallback when the user record is unavailable.
     }

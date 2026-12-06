@@ -69,6 +69,7 @@ export const FeatureFlag = {
   // ── QIROX Build lifecycle ──────────────────────────────────────────────────
   QIROX_BUILD_V1:           "FEATURE_QIROX_BUILD_V1",
   QIROX_BUILD_REVIEW_V2:    "FEATURE_QIROX_BUILD_REVIEW_V2",
+  QIROX_BUILD_GITHUB_V2:    "FEATURE_QIROX_BUILD_GITHUB_V2",
   QIROX_BUILD_E2B_V2:       "FEATURE_QIROX_BUILD_E2B_V2",
   LEGACY_PROJECT_ARCHIVE_V1: "FEATURE_LEGACY_PROJECT_ARCHIVE_V1",
 
@@ -144,6 +145,7 @@ export class FeatureFlagEngine {
     // AI review remains opt-in until signed-in QA approves the new interface.
     // Disabling it must never restore unsafe same-user execution.
     [FeatureFlag.QIROX_BUILD_REVIEW_V2, false],
+    [FeatureFlag.QIROX_BUILD_GITHUB_V2, false],
     // Remote execution has external usage costs; keep explicitly off until
     // the owner authorizes the isolated trial.
     [FeatureFlag.QIROX_BUILD_E2B_V2, false],

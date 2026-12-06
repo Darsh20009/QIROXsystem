@@ -11,10 +11,11 @@ export type DeploymentProvider = "simulation" | "vercel" | "railway" | "render";
 
 const RAILWAY_GRAPHQL_URL = "https://backboard.railway.app/graphql/v2";
 const RENDER_API_URL = "https://api.render.com/v1";
-// A server-side kill switch for the newly added adapters. It defaults to on
-// for this released feature; set FEATURE_DEPLOYMENT_PROVIDERS=false to retain
-// Vercel and simulation while immediately preventing Railway/Render actions.
-const MANAGED_PROVIDERS_ENABLED = process.env.FEATURE_DEPLOYMENT_PROVIDERS !== "false";
+// Managed providers stay paused until explicitly enabled after capacity is
+// verified. Vercel and simulation retain their independent existing paths.
+function managedProvidersEnabled() {
+  return process.env.FEATURE_DEPLOYMENT_PROVIDERS === "true";
+}
 
 const PROVIDER_LABELS: Record<DeploymentProvider, string> = {
   simulation: "محاكاة QIROX",
@@ -101,7 +102,12 @@ export function getDeploymentProvidersConfig() {
     id,
     label: PROVIDER_LABELS[id],
     configured,
-    deployable: id === "simulation" || id === "vercel" ? configured || id === "simulation" : MANAGED_PROVIDERS_ENABLED && configured,
+    deployable: id === "simulation" || id === "vercel"
+      ? configured || id === "simulation"
+      : managedProvidersEnabled()
+        && configured
+        && getCapacitySnapshot(id).confirmed
+        && getCapacitySnapshot(id).state !== "exceeded",
     description,
     capacityGb: configuredCapacityGb(id),
     usageGb: configuredUsageGb(id),
@@ -116,13 +122,19 @@ export function getDeploymentProvidersConfig() {
 }
 
 export function assertProviderReady(provider: DeploymentProvider) {
-  if ((provider === "railway" || provider === "render") && !MANAGED_PROVIDERS_ENABLED) {
+  if ((provider === "railway" || provider === "render") && !managedProvidersEnabled()) {
     throw new Error("تم إيقاف موفري النشر المُدارين مؤقتاً. يظل Vercel ووضع المحاكاة متاحين.");
   }
   if (provider === "simulation") return;
   if (!providerToken(provider)) {
     const secret = provider === "railway" ? "RAILWAY_API_TOKEN" : provider === "render" ? "RENDER_API_KEY" : "VERCEL_TOKEN";
     throw new Error(`حساب ${PROVIDER_LABELS[provider]} غير متصل. أضف ${secret} كسِرّ خادمي أولاً.`);
+  }
+  if (provider === "railway" || provider === "render") {
+    const capacity = getCapacitySnapshot(provider);
+    if (!capacity.confirmed || capacity.state === "exceeded") {
+      throw new Error(capacity.message || "لا توجد سعة مؤكدة تسمح ببدء النشر.");
+    }
   }
 }
 

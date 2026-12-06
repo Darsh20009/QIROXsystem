@@ -7,7 +7,9 @@
  */
 import type { Express, Request, Response, NextFunction } from "express";
 import OpenAI from "openai";
+import crypto from "node:crypto";
 import { getExternalAIModel, getOpenAIClient, hasExternalAI } from "./lib/openai-client";
+import { decryptGitHubToken, encryptGitHubToken } from "./github-token-crypto";
 import { DeploymentProjectModel, DeploymentRunModel } from "./models";
 import {
   deleteManagedService,
@@ -172,10 +174,11 @@ function getManagedGitHubToken(): string {
 }
 
 function resolveGitHubToken(req: Request, bodyToken?: string): string {
-  return bodyToken
+  const token = bodyToken
     || (req as any).session?.githubDeployToken
     || (req as any).user?.githubDeployToken
     || getManagedGitHubToken();
+  return decryptGitHubToken(token);
 }
 
 function detectFramework(files: string[]): string {
@@ -1431,12 +1434,19 @@ ${logText}
   });
 
   // ── GitHub OAuth: availability check ──────────────────────────────────────
+  const GITHUB_OAUTH_ROLES = [...DEPLOYMENT_MANAGEMENT_ROLES, "owner", "cto"];
+  const safeGitHubReturnPath = (value: unknown) => {
+    const candidate = String(value || "");
+    return /^\/(?![\/\\])/.test(candidate) && !/[\u0000-\u001f\u007f]/.test(candidate)
+      ? candidate.slice(0, 500)
+      : "/employee/deployment-cloud";
+  };
   app.get("/api/deploy/github/oauth/available", (req: Request, res: Response) => {
     const user = (req as any).user;
     if (!user) return res.status(401).json({ available: false });
-    if (!DEPLOYMENT_MANAGEMENT_ROLES.includes(user.role)) return res.status(403).json({ available: false, message: "دورك لا يملك صلاحية استخدام GitHub للنشر" });
+    if (!GITHUB_OAUTH_ROLES.includes(user.role)) return res.status(403).json({ available: false, message: "دورك لا يملك صلاحية استخدام GitHub للنشر" });
     const hasOAuth = !!(process.env.GITHUB_CLIENT_ID && process.env.GITHUB_CLIENT_SECRET);
-      const hasSystemToken = !!getManagedGitHubToken();
+    const hasSystemToken = !!getManagedGitHubToken();
     res.json({ available: hasOAuth, hasSystemToken });
   });
 
@@ -1444,29 +1454,54 @@ ${logText}
   app.get("/api/deploy/github/oauth/start", (req: Request, res: Response) => {
     const user = (req as any).user;
     if (!user) return res.redirect("/login");
-    if (!DEPLOYMENT_MANAGEMENT_ROLES.includes(user.role)) return res.status(403).send("لا تملك صلاحية استخدام GitHub للنشر");
+    if (!GITHUB_OAUTH_ROLES.includes(user.role)) return res.status(403).send("لا تملك صلاحية استخدام GitHub للنشر");
     const clientId = process.env.GITHUB_CLIENT_ID;
-    if (!clientId) return res.redirect("/employee/deployment-cloud?oauth=no_config");
+    if (!clientId || !process.env.GITHUB_CLIENT_SECRET) return res.redirect("/employee/deployment-cloud?oauth=no_config");
     const siteUrl = process.env.EMAIL_SITE_URL || `https://${req.hostname}`;
+    const state = crypto.randomBytes(32).toString("hex");
+    const session = (req as any).session;
+    if (!session) return res.status(500).send("تعذر بدء اتصال GitHub الآمن");
+    session.githubOAuthState = state;
+    session.githubOAuthStateCreatedAt = Date.now();
+    session.githubOAuthReturnTo = safeGitHubReturnPath(req.query.returnTo);
     const params = new URLSearchParams({
       client_id: clientId,
       redirect_uri: `${siteUrl}/api/deploy/github/oauth/callback`,
       scope: "repo user:email",
-      state: "qirox_deploy",
+      state,
     });
-    res.redirect(`https://github.com/login/oauth/authorize?${params}`);
+    session.save((error: any) => {
+      if (error) return res.status(500).send("تعذر بدء اتصال GitHub الآمن");
+      res.redirect(`https://github.com/login/oauth/authorize?${params}`);
+    });
   });
 
   // ── GitHub OAuth: callback ─────────────────────────────────────────────────
   app.get("/api/deploy/github/oauth/callback", async (req: Request, res: Response) => {
     const user = (req as any).user;
-    if (!user || !DEPLOYMENT_MANAGEMENT_ROLES.includes(user.role)) {
+    if (!user || !GITHUB_OAUTH_ROLES.includes(user.role)) {
       return res.redirect("/login");
+    }
+    const session = (req as any).session;
+    const returnTo = safeGitHubReturnPath(session?.githubOAuthReturnTo);
+    const expectedState = String(session?.githubOAuthState || "");
+    const actualState = String(req.query.state || "");
+    const stateCreatedAt = Number(session?.githubOAuthStateCreatedAt || 0);
+    if (session) {
+      delete session.githubOAuthState;
+      delete session.githubOAuthStateCreatedAt;
+      delete session.githubOAuthReturnTo;
+    }
+    const stateMatches = expectedState.length === actualState.length
+      && expectedState.length >= 32
+      && crypto.timingSafeEqual(Buffer.from(expectedState), Buffer.from(actualState));
+    if (!stateMatches || !stateCreatedAt || Date.now() - stateCreatedAt > 10 * 60 * 1000) {
+      return res.redirect(`${returnTo}${returnTo.includes("?") ? "&" : "?"}oauth=state_error`);
     }
     const { code } = req.query;
     const clientId = process.env.GITHUB_CLIENT_ID;
     const clientSecret = process.env.GITHUB_CLIENT_SECRET;
-    if (!code || !clientId || !clientSecret) return res.redirect("/employee/deployment-cloud?oauth=error");
+    if (!code || !clientId || !clientSecret) return res.redirect(`${returnTo}${returnTo.includes("?") ? "&" : "?"}oauth=error`);
     try {
       const tokenRes = await fetch("https://github.com/login/oauth/access_token", {
         method: "POST",
@@ -1475,15 +1510,19 @@ ${logText}
       });
       const tokenData = await tokenRes.json();
       const accessToken = tokenData.access_token;
-      if (!accessToken) return res.redirect("/employee/deployment-cloud?oauth=error");
-      (req as any).session.githubDeployToken = accessToken;
+      const scopes = String(tokenData.scope || "").split(/[,\s]+/).filter(Boolean);
+      if (!tokenRes.ok || !accessToken || !scopes.includes("repo")) {
+        return res.redirect(`${returnTo}${returnTo.includes("?") ? "&" : "?"}oauth=error`);
+      }
+      const encryptedToken = encryptGitHubToken(String(accessToken));
+      if (session) session.githubDeployToken = encryptedToken;
       try {
         const { UserModel } = await import("./models");
-        await UserModel.findByIdAndUpdate(user._id, { githubDeployToken: accessToken });
+        await UserModel.findByIdAndUpdate(user._id, { githubDeployToken: encryptedToken });
       } catch {}
-      res.redirect("/employee/deployment-cloud?oauth=success");
+      res.redirect(`${returnTo}${returnTo.includes("?") ? "&" : "?"}oauth=success`);
     } catch {
-      res.redirect("/employee/deployment-cloud?oauth=error");
+      res.redirect(`${returnTo}${returnTo.includes("?") ? "&" : "?"}oauth=error`);
     }
   });
 
@@ -1492,7 +1531,7 @@ ${logText}
     try {
       const user = (req as any).user;
       if (!user) return res.status(401).json({ connected: false });
-      if (!DEPLOYMENT_MANAGEMENT_ROLES.includes(user.role)) return res.status(403).json({ connected: false, message: "دورك لا يملك صلاحية استخدام GitHub للنشر" });
+      if (!GITHUB_OAUTH_ROLES.includes(user.role)) return res.status(403).json({ connected: false, message: "دورك لا يملك صلاحية استخدام GitHub للنشر" });
       const token = resolveGitHubToken(req);
       if (!token) return res.json({ connected: false });
       const ghUser = await githubFetch("/user", token);
@@ -1509,7 +1548,7 @@ ${logText}
     try {
       const user = (req as any).user;
       if (!user) return res.status(401).json({ message: "يجب تسجيل الدخول" });
-      if (!DEPLOYMENT_MANAGEMENT_ROLES.includes(user.role)) return res.status(403).json({ message: "دورك لا يملك صلاحية استخدام GitHub للنشر" });
+      if (!GITHUB_OAUTH_ROLES.includes(user.role)) return res.status(403).json({ message: "دورك لا يملك صلاحية استخدام GitHub للنشر" });
       if ((req as any).session) (req as any).session.githubDeployToken = undefined;
       try {
         const { UserModel } = await import("./models");

@@ -45,9 +45,14 @@ test("rejects a Render response without a resource identifier", () => {
 });
 
 test("simulation stays available but is explicitly separate from configured real providers", () => {
-  const keys = ["VERCEL_TOKEN", "VERCEL_API_TOKEN", "RAILWAY_API_TOKEN", "RENDER_API_KEY"];
+  const keys = [
+    "VERCEL_TOKEN", "VERCEL_API_TOKEN", "RAILWAY_API_TOKEN", "RENDER_API_KEY",
+    "FEATURE_DEPLOYMENT_PROVIDERS", "RAILWAY_CAPACITY_GB", "RAILWAY_USAGE_GB",
+    "RENDER_CAPACITY_GB", "RENDER_USAGE_GB",
+  ];
   const previous = new Map(keys.map((key) => [key, process.env[key]]));
   for (const key of keys) delete process.env[key];
+  process.env.FEATURE_DEPLOYMENT_PROVIDERS = "false";
   try {
     const providers = getDeploymentProvidersConfig();
     const simulation = providers.find((item) => item.id === "simulation");
@@ -55,11 +60,48 @@ test("simulation stays available but is explicitly separate from configured real
     assert.equal(simulation?.deployable, true);
     assert.match(simulation?.description || "", /لا ينشئ خدمة خارجية/);
     assert.throws(() => assertProviderReady("vercel"), /غير متصل/);
-    assert.throws(() => assertProviderReady("railway"), /غير متصل/);
+    assert.throws(() => assertProviderReady("railway"), /متوقف مؤقتاً/);
     assert.doesNotThrow(() => assertProviderReady("simulation"));
     assert.equal(isRealDeployment({ provider: "simulation", isSimulated: true }), false);
     assert.equal(isRealDeployment({ provider: "vercel", isSimulated: false }), true);
     assert.equal(isRealDeployment({ provider: "vercel", isSimulated: true }), false);
+  } finally {
+    for (const [key, value] of previous) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
+test("Railway and Render require explicit enablement and verified available capacity", () => {
+  const keys = [
+    "FEATURE_DEPLOYMENT_PROVIDERS", "RAILWAY_API_TOKEN", "RAILWAY_CAPACITY_GB", "RAILWAY_USAGE_GB",
+    "RENDER_API_KEY", "RENDER_CAPACITY_GB", "RENDER_USAGE_GB",
+  ];
+  const previous = new Map(keys.map((key) => [key, process.env[key]]));
+  try {
+    process.env.FEATURE_DEPLOYMENT_PROVIDERS = "true";
+    process.env.RAILWAY_API_TOKEN = "test-token";
+    process.env.RAILWAY_CAPACITY_GB = "10";
+    process.env.RAILWAY_USAGE_GB = "4";
+    delete process.env.RENDER_API_KEY;
+    delete process.env.RENDER_CAPACITY_GB;
+    delete process.env.RENDER_USAGE_GB;
+
+    let railway = getDeploymentProvidersConfig().find((item) => item.id === "railway");
+    assert.equal(railway?.deployable, true);
+    assert.doesNotThrow(() => assertProviderReady("railway"));
+
+    process.env.RAILWAY_USAGE_GB = "10";
+    railway = getDeploymentProvidersConfig().find((item) => item.id === "railway");
+    assert.equal(railway?.deployable, false);
+    assert.throws(() => assertProviderReady("railway"), /تجاوز/);
+
+    process.env.RAILWAY_USAGE_GB = "2";
+    delete process.env.RAILWAY_CAPACITY_GB;
+    railway = getDeploymentProvidersConfig().find((item) => item.id === "railway");
+    assert.equal(railway?.deployable, false);
+    assert.throws(() => assertProviderReady("railway"), /سعة مؤكدة/);
   } finally {
     for (const [key, value] of previous) {
       if (value === undefined) delete process.env[key];
