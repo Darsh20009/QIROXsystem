@@ -229,7 +229,9 @@ export function HistoricalProjectsSection({
         {records.map((record) => (
           <tr key={record.id} className="border-b border-black/[0.03] hover:bg-black/[0.02]" data-testid={`row-completed-project-${record.id}`}>
             <td className="p-4">
-              <p className="text-sm font-mono font-bold text-black">{record.sourceCode ? `#${record.sourceCode}` : "—"}</p>
+              <p className="text-sm font-mono font-bold text-black">
+                {record.sourceCode ? (record.sourceCode.startsWith("#") ? record.sourceCode : `#${record.sourceCode}`) : "—"}
+              </p>
             </td>
             <td className="p-4">
               <p className="text-sm font-semibold text-black">{record.projectName}</p>

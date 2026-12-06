@@ -9164,12 +9164,15 @@ export async function registerRoutes(
           InstallmentOfferModel, InvestorProfileModel, PayrollRecordModel, ModificationRequestModel,
           AttendanceModel, NewsModel, JobModel, DiscountCodeModel, DeviceShipmentModel,
           ConsultationBookingModel, NotificationModel,
+          LegacyProjectArchiveModel,
         } = await import("./models");
+        const { getFlags, FeatureFlag } = await import("./infrastructure");
+        const completedProjectRecordsEnabled = getFlags().isEnabled(FeatureFlag.LEGACY_PROJECT_ARCHIVE_V1);
         const now = new Date();
 
         const [
           totalClients, totalEmployees,
-          totalOrders, pendingOrders, inProgressOrders, completedOrders,
+          totalOrders, pendingOrders, inProgressOrders, completedOrders, completedImportedProjects,
           totalInvoices, unpaidInvoices,
           totalReceipts,
           totalTransactions,
@@ -9194,6 +9197,9 @@ export async function registerRoutes(
           (OrderModel as any).countDocuments({ status: "pending" }),
           (OrderModel as any).countDocuments({ status: "in_progress" }),
           (OrderModel as any).countDocuments({ status: "completed" }),
+          completedProjectRecordsEnabled
+            ? (LegacyProjectArchiveModel as any).countDocuments({ sourceBatch: "user-project-snapshot-v1", deliveryStatus: "completed" })
+            : Promise.resolve(0),
           (InvoiceModel as any).countDocuments(),
           (InvoiceModel as any).countDocuments({ status: { $in: ["draft", "sent"] } }),
           (ReceiptVoucherModel as any).countDocuments(),
@@ -9241,6 +9247,7 @@ export async function registerRoutes(
           overview: {
             totalClients, totalEmployees, totalRevenue,
             totalOrders, pendingOrders, inProgressOrders, completedOrders,
+            completedProjects: completedOrders + completedImportedProjects,
             totalInvoices, unpaidInvoices,
             totalReceipts, totalTransactions,
             totalSupportTickets, openSupportTickets,
