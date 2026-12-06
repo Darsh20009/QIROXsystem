@@ -56,7 +56,7 @@ export interface IStorage {
 
   // Orders
   getOrders(userId?: string): Promise<Order[]>;
-  getOrdersWithUsers(): Promise<any[]>;
+  getOrdersWithUsers(filter?: Record<string, unknown>): Promise<any[]>;
   getOrderWithUser(id: string): Promise<any | undefined>;
   createOrder(order: InsertOrder): Promise<Order>;
   updateOrder(id: string, updates: Partial<InsertOrder>): Promise<Order>;
@@ -269,16 +269,16 @@ export class MongoStorage implements IStorage {
   }
 
   async getOrders(userId?: string): Promise<Order[]> {
-    const query = userId ? { userId } : {};
+    const query = userId ? { userId, archivedAt: null } : { archivedAt: null };
     const orders = await OrderModel.find(query);
     return orders.map(o => ({ ...o.toObject(), id: o._id.toString() })) as any;
   }
 
-  async getOrdersWithUsers(): Promise<any[]> {
+  async getOrdersWithUsers(filter: Record<string, unknown> = {}): Promise<any[]> {
     // The legacy API response is an array capped at 500 orders. Keep this
     // aligned with its compatibility contract so older clients cannot trigger
     // an unbounded full-collection read; paginated clients use the page API.
-    const orders = await OrderModel.find({})
+    const orders = await OrderModel.find(filter)
       .sort({ createdAt: -1 })
       .limit(500)
       .populate('userId', 'fullName email phone username taxNumber organizationName commercialRegistration nationalAddress address city')

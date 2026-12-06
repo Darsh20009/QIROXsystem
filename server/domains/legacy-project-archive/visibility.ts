@@ -35,6 +35,14 @@ export function historicalProjectsResponse(records: HistoricalRecord[], enabled 
       daysRemaining: record.daysRemaining ?? null,
       durationDays: record.durationDays ?? null,
       projectStage: record.projectStage || "",
+      trackingStatus: ["not_started", "in_progress", "blocked", "completed"].includes(String(record.trackingStatus))
+        ? record.trackingStatus
+        : record.deliveryStatus === "completed" ? "completed" : "not_started",
+      repositoryUrl: record.repositoryUrl || "",
+      deploymentUrl: record.deploymentUrl || "",
+      technologyStack: record.technologyStack || "",
+      technicalNotes: record.technicalNotes || "",
+      isDeleted: Boolean(record.deletedAt),
       assignedLabel: record.assignedLabel || "",
       contractAmount: record.contractAmount ?? null,
       sourceDateText: record.sourceDateText || "",
@@ -105,7 +113,7 @@ export function createHistoricalProjectEditHandler(dependencies: {
 
 export function createHistoricalProjectsHandler(dependencies: {
   isEnabled: () => boolean | Promise<boolean>;
-  readRecords: () => Promise<HistoricalRecord[]>;
+  readRecords: (includeDeleted: boolean) => Promise<HistoricalRecord[]>;
   onError?: (error: unknown) => void;
 }): RequestHandler {
   return async (req, res) => {
@@ -114,17 +122,69 @@ export function createHistoricalProjectsHandler(dependencies: {
       res.status(401).json({ error: "يلزم تسجيل الدخول" });
       return;
     }
-    if (!["admin", "manager", "accountant", "owner"].includes((req.user as any)?.role)) {
+    const role = (req.user as any)?.role;
+    const includeDeleted = req.query.includeDeleted === "1";
+    if (!["admin", "manager", "accountant", "owner"].includes(role)
+      || (includeDeleted && !["admin", "owner"].includes(role))) {
       res.status(403).json({ error: "ليس لديك صلاحية عرض المشاريع التاريخية" });
       return;
     }
     try {
       const enabled = await dependencies.isEnabled();
-      const records = enabled ? await dependencies.readRecords() : [];
+      const records = enabled ? await dependencies.readRecords(includeDeleted) : [];
       res.json(historicalProjectsResponse(records, enabled));
     } catch (error) {
       dependencies.onError?.(error);
       res.status(500).json({ error: "تعذر تحميل المشاريع التاريخية؛ أعد المحاولة" });
+    }
+  };
+}
+
+export function createHistoricalProjectArchiveHandler(dependencies: {
+  isEnabled: () => boolean | Promise<boolean>;
+  setArchived: (id: string, archived: boolean, actorId: string) => Promise<boolean>;
+  isValidId?: (id: string) => boolean;
+  onError?: (error: unknown) => void;
+  archived: boolean;
+}): RequestHandler {
+  return async (req, res) => {
+    res.setHeader("Cache-Control", "no-store, private");
+    if (!req.isAuthenticated()) return res.status(401).json({ error: "يلزم تسجيل الدخول" });
+    const user = req.user as any;
+    if (!["admin", "owner"].includes(user?.role)) return res.status(403).json({ error: "الحذف والاستعادة للمسؤول فقط" });
+    if (!(await dependencies.isEnabled())) return res.status(404).json({ error: "صفحة المشاريع غير متاحة" });
+    const id = String(req.params.id || "");
+    if (!(dependencies.isValidId?.(id) ?? /^[a-f\d]{24}$/i.test(id))) {
+      return res.status(400).json({ error: "معرّف المشروع غير صالح" });
+    }
+    try {
+      const changed = await dependencies.setArchived(id, dependencies.archived, String(user.id || user._id || ""));
+      if (!changed) return res.status(404).json({ error: "المشروع غير موجود أو حالته تغيّرت" });
+      return res.json({ ok: true, archived: dependencies.archived });
+    } catch (error) {
+      dependencies.onError?.(error);
+      return res.status(500).json({ error: dependencies.archived ? "تعذر أرشفة المشروع" : "تعذر استعادة المشروع" });
+    }
+  };
+}
+
+export function createBulkHistoricalTrackingStatusHandler(dependencies: {
+  isEnabled: () => boolean | Promise<boolean>;
+  updateAll: (status: "in_progress", editorId: string) => Promise<number>;
+  onError?: (error: unknown) => void;
+}): RequestHandler {
+  return async (req, res) => {
+    res.setHeader("Cache-Control", "no-store, private");
+    if (!req.isAuthenticated()) return res.status(401).json({ error: "يلزم تسجيل الدخول" });
+    const user = req.user as any;
+    if (!["admin", "owner"].includes(user?.role)) return res.status(403).json({ error: "تغيير حالة المتابعة للمسؤول فقط" });
+    if (!(await dependencies.isEnabled())) return res.status(404).json({ error: "صفحة المشاريع غير متاحة" });
+    try {
+      const updatedCount = await dependencies.updateAll("in_progress", String(user.id || user._id || ""));
+      return res.json({ ok: true, updatedCount, trackingStatus: "in_progress" });
+    } catch (error) {
+      dependencies.onError?.(error);
+      return res.status(500).json({ error: "تعذر تحديث حالة المتابعة" });
     }
   };
 }

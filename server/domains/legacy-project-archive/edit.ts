@@ -24,14 +24,29 @@ const EDITABLE_TEXT_FIELDS: Record<string, number> = {
   assignedLabel: 200,
   sourceDateText: 80,
   subscriptionExpiryText: 80,
+  technologyStack: 500,
+  technicalNotes: 4000,
 };
 
 const EDITABLE_FIELDS = new Set([
   ...Object.keys(EDITABLE_TEXT_FIELDS),
+  "repositoryUrl",
+  "deploymentUrl",
   "contractAmount",
   "durationDays",
   "subscriptionStatus",
+  "trackingStatus",
 ]);
+
+function isSafeProjectUrl(value: string) {
+  if (!value) return true;
+  try {
+    const url = new URL(value);
+    return ["http:", "https:"].includes(url.protocol) && url.hostname.length > 0 && value.length <= 2048;
+  } catch {
+    return false;
+  }
+}
 
 export function buildLegacyProjectPatch(input: unknown):
   | { ok: true; patch: Record<string, string | number | null> }
@@ -50,6 +65,13 @@ export function buildLegacyProjectPatch(input: unknown):
     if (!(field in values)) continue;
     if (typeof values[field] !== "string" || values[field].length > maxLength) {
       return { ok: false, error: "أحد النصوص طويل جدًا أو غير صالح" };
+    }
+    patch[field] = (values[field] as string).trim();
+  }
+  for (const field of ["repositoryUrl", "deploymentUrl"]) {
+    if (!(field in values)) continue;
+    if (typeof values[field] !== "string" || !isSafeProjectUrl(values[field] as string)) {
+      return { ok: false, error: "رابط المشروع غير صالح" };
     }
     patch[field] = (values[field] as string).trim();
   }
@@ -79,6 +101,12 @@ export function buildLegacyProjectPatch(input: unknown):
       return { ok: false, error: "حالة الاشتراك غير صالحة" };
     }
     patch.subscriptionStatus = String(values.subscriptionStatus);
+  }
+  if ("trackingStatus" in values) {
+    if (!["not_started", "in_progress", "blocked", "completed"].includes(String(values.trackingStatus))) {
+      return { ok: false, error: "حالة المتابعة غير صالحة" };
+    }
+    patch.trackingStatus = String(values.trackingStatus);
   }
   return { ok: true, patch };
 }

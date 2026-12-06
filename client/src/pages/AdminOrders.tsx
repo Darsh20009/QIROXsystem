@@ -8,7 +8,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { Loader2, FileText, CheckCircle, XCircle, Eye, UserCheck, FolderPlus, Briefcase, Layers, Server, Globe, Save, Link2, ExternalLink, Phone, Mail, Shield, Download, Upload, CreditCard, TrendingUp, TrendingDown, PlusCircle, Trash2, DollarSign, BarChart3, PhoneOff, Send, Package, Sparkles, ClipboardList, Wand2, RefreshCw, Check, ChevronDown, ChevronUp, FolderOpen, Building2, Hash, MapPin, FileUp, Paperclip, Users, User, Activity, Search } from "lucide-react";
+import { Loader2, FileText, CheckCircle, XCircle, Eye, UserCheck, FolderPlus, Briefcase, Layers, Server, Globe, Save, Link2, ExternalLink, Phone, Mail, Shield, Download, Upload, CreditCard, TrendingUp, TrendingDown, PlusCircle, Trash2, Archive, RotateCcw, DollarSign, BarChart3, PhoneOff, Send, Package, Sparkles, ClipboardList, Wand2, RefreshCw, Check, ChevronDown, ChevronUp, FolderOpen, Building2, Hash, MapPin, FileUp, Paperclip, Users, User, Activity, Search } from "lucide-react";
 import { SiWhatsapp, SiTelegram } from "react-icons/si";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
@@ -190,6 +190,7 @@ export default function AdminOrders() {
   const L = lang === "ar";
   const { data: currentUser } = useQuery<any>({ queryKey: ["/api/user"] });
   const canSeeFinance = ["admin", "manager", "owner", "accountant"].includes(currentUser?.role || "");
+  const canManageArchive = ["admin", "owner"].includes(currentUser?.role || "");
   const canManageProjectSubscriptions = ["admin", "manager"].includes(currentUser?.role || "");
   const isDataEntry = currentUser?.role === "data_entry";
   const statusMap = getStatusMap(L);
@@ -216,6 +217,7 @@ export default function AdminOrders() {
   const [filterAssignee, setFilterAssignee] = useState("all");
   const [filterDateFrom, setFilterDateFrom] = useState("");
   const [filterDateTo, setFilterDateTo] = useState("");
+  const [showArchivedRecords, setShowArchivedRecords] = useState(false);
   const [sendMsgOpen, setSendMsgOpen] = useState(false);
   const [sendMsgText, setSendMsgText] = useState("");
   const [specsForm, setSpecsForm] = useState({ ...EMPTY_SPECS });
@@ -260,15 +262,20 @@ export default function AdminOrders() {
   });
 
   const { data: orders, isLoading } = useQuery<OrderData[]>({
-    queryKey: ["/api/admin/orders"]
+    queryKey: ["/api/admin/orders", showArchivedRecords ? "archived" : "active"],
+    queryFn: async () => {
+      const response = await fetch(`/api/admin/orders${showArchivedRecords ? "?includeArchived=1" : ""}`, { credentials: "include" });
+      if (!response.ok) throw new Error(L ? "تعذر تحميل الطلبات" : "Could not load orders");
+      return response.json();
+    },
   });
 
   const {
     data: completedProjectsData,
     isError: completedProjectsError,
   } = useQuery<HistoricalProjectsResponse>({
-    queryKey: [...HISTORICAL_PROJECTS_QUERY_KEY, "/api/admin/projects/historical"],
-    queryFn: () => fetchHistoricalProjects("/api/admin/projects/historical"),
+    queryKey: [...HISTORICAL_PROJECTS_QUERY_KEY, "/api/admin/projects/historical", showArchivedRecords],
+    queryFn: () => fetchHistoricalProjects(`/api/admin/projects/historical${showArchivedRecords ? "?includeDeleted=1" : ""}`),
     enabled: canSeeFinance,
     retry: false,
   });
@@ -686,15 +693,29 @@ export default function AdminOrders() {
 
   const deleteOrderMutation = useMutation({
     mutationFn: async (id: string) => {
-      const r = await apiRequest("DELETE", `/api/admin/orders/${id}`);
+      const r = await apiRequest("POST", `/api/admin/orders/${id}/archive`, {});
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "Archive failed");
       return r.json();
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/admin/orders"] });
+      queryClient.invalidateQueries({ queryKey: [...HISTORICAL_PROJECTS_QUERY_KEY] });
       setSelectedOrder(null);
-      toast({ title: L ? "تم حذف المشروع/الطلب بنجاح" : "Project deleted successfully" });
+      toast({ title: L ? "تمت أرشفة المشروع ويمكن استعادته" : "Project archived and can be restored" });
     },
     onError: (e: any) => toast({ title: L ? "فشل الحذف" : "Delete failed", description: e.message, variant: "destructive" }),
+  });
+  const restoreOrderMutation = useMutation({
+    mutationFn: async (id: string) => {
+      const r = await apiRequest("POST", `/api/admin/orders/${id}/restore`, {});
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "Restore failed");
+      return r.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/orders"] });
+      toast({ title: L ? "تمت استعادة المشروع" : "Project restored" });
+    },
+    onError: (e: any) => toast({ title: L ? "فشلت الاستعادة" : "Restore failed", description: e.message, variant: "destructive" }),
   });
 
   const convertToProjectMutation = useMutation({
@@ -1107,6 +1128,18 @@ export default function AdminOrders() {
           </p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
+          {canManageArchive && (
+            <Button
+              variant={showArchivedRecords ? "default" : "outline"}
+              size="sm"
+              onClick={() => setShowArchivedRecords((value) => !value)}
+              className="gap-1.5 h-9 text-xs"
+              data-testid="button-toggle-archived-projects"
+            >
+              {showArchivedRecords ? <RotateCcw className="w-3.5 h-3.5" /> : <Archive className="w-3.5 h-3.5" />}
+              {showArchivedRecords ? (L ? "العودة للمشاريع الحالية" : "Back to current") : (L ? "عرض المحذوفات" : "View archived")}
+            </Button>
+          )}
           {!isDataEntry && <Button
             variant="outline"
             size="sm"
@@ -1169,7 +1202,7 @@ export default function AdminOrders() {
             <div className={`w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 ${stat.color}`}>
               <span className="text-sm font-bold">
                 {(orders?.filter(o => o.status === stat.key).length || 0)
-                  + (stat.key === "completed" ? (completedProjectsData?.records.filter((record) => record.deliveryStatus === "completed").length || 0) : 0)}
+                  + (!showArchivedRecords && stat.key === "completed" ? (completedProjectsData?.records.filter((record) => record.deliveryStatus === "completed").length || 0) : 0)}
               </span>
             </div>
             <p className="text-xs text-black/50 font-medium">{stat.label}</p>
@@ -1313,13 +1346,23 @@ export default function AdminOrders() {
                             </Button>
                           </>
                         )}
-                        <Button size="icon" variant="ghost" className="text-black/30 hover:text-black w-8 h-8"
-                          onClick={() => { if (confirm(L ? "هل أنت متأكد من حذف هذا المشروع/الطلب نهائياً؟" : "Permanently delete this project/order?")) deleteOrderMutation.mutate(order.id); }}
-                          disabled={deleteOrderMutation.isPending}
-                          data-testid={`button-delete-order-${order.id}`}
-                          title={L ? "حذف المشروع" : "Delete project"}>
-                          {deleteOrderMutation.isPending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
-                        </Button>
+                        {showArchivedRecords ? (
+                          <Button size="icon" variant="ghost" className="text-emerald-700 hover:text-emerald-900 w-8 h-8"
+                            onClick={() => { if (confirm(L ? "استعادة المشروع إلى القائمة؟" : "Restore this project to the list?")) restoreOrderMutation.mutate(order.id); }}
+                            disabled={restoreOrderMutation.isPending}
+                            data-testid={`button-restore-order-${order.id}`}
+                            title={L ? "استعادة المشروع" : "Restore project"}>
+                            {restoreOrderMutation.isPending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RotateCcw className="w-3.5 h-3.5" />}
+                          </Button>
+                        ) : (
+                          <Button size="icon" variant="ghost" className="text-black/30 hover:text-black w-8 h-8"
+                            onClick={() => { if (confirm(L ? "أرشفة هذا المشروع؟ ستبقى الفواتير والمدفوعات محفوظة ويمكن استعادته." : "Archive this project? Invoices and payments remain and it can be restored.")) deleteOrderMutation.mutate(order.id); }}
+                            disabled={deleteOrderMutation.isPending}
+                            data-testid={`button-archive-order-${order.id}`}
+                            title={L ? "أرشفة قابلة للاستعادة" : "Archive and restore later"}>
+                            {deleteOrderMutation.isPending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Archive className="w-3.5 h-3.5" />}
+                          </Button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -1328,10 +1371,12 @@ export default function AdminOrders() {
               {canSeeFinance && (
                 <HistoricalProjectsSection
                   variant="tableRows"
-                  endpoint="/api/admin/projects/historical"
+                  endpoint={`/api/admin/projects/historical${showArchivedRecords ? "?includeDeleted=1" : ""}`}
                   recordsOverride={filteredCompletedProjects}
                   canEdit={["admin", "manager", "owner"].includes(currentUser?.role || "")}
                   canManageProjectSubscriptions={canManageProjectSubscriptions}
+                  deletedView={showArchivedRecords}
+                  canArchive={canManageArchive}
                 />
               )}
               {visibleProjectCount === 0 && (

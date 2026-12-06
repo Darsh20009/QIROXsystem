@@ -3,6 +3,8 @@ import { transform } from "./utils";
 
 const orderSchema = new mongoose.Schema({
   userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+  archivedAt: { type: Date, default: null, index: true },
+  archivedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
   serviceId: { type: mongoose.Schema.Types.ObjectId, ref: 'Service' },
   status: { type: String, default: "pending", required: true, index: true },
   serviceType: String,

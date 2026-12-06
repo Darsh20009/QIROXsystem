@@ -22,6 +22,7 @@ type Overview = {
   totalClients: number; totalEmployees: number; totalRevenue: number;
   totalOrders: number; pendingOrders: number; inProgressOrders: number; completedOrders: number;
   completedProjects?: number;
+  historicalContractValueTotal?: number; historicalPricedProjectCount?: number; historicalProjectRecordCount?: number;
   totalInvoices: number; unpaidInvoices: number;
   totalReceipts: number; totalTransactions: number;
   totalSupportTickets: number; openSupportTickets: number;
@@ -229,9 +230,10 @@ export default function AdminSystemMap() {
         {/* ═══════════════════════════════════════════════════════ */}
         <div>
           <p className="text-[9px] font-black text-black/25 dark:text-white/25 uppercase tracking-[0.2em] mb-3">المستوى الأول — الأرقام الرئيسية</p>
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-8 gap-3">
             {[
               { label: "إجمالي الإيرادات", value: `${((ov.totalRevenue || 0) / 1000).toFixed(0)}K`, unit: "SAR_ICON", icon: DollarSign, color: "text-black dark:text-white bg-black/[0.04] dark:bg-white/[0.06]", sub: "من الطلبات المكتملة" },
+              { label: "قيمة عقود المشاريع", value: ov.historicalContractValueTotal || 0, icon: Receipt, color: "text-slate-700 bg-slate-100", sub: `${ov.historicalPricedProjectCount || 0} قيمة موثقة · ليست تحصيلاً` },
               { label: "إجمالي الطلبات", value: ov.totalOrders || 0, icon: ShoppingBag, color: "text-black dark:text-white bg-black/[0.04] dark:bg-white/[0.06]", sub: `${ov.pendingOrders || 0} بانتظار` },
               { label: "مشاريع مكتملة", value: ov.completedProjects || 0, icon: CheckCircle2, color: "text-emerald-700 bg-emerald-50", sub: "في مركز المشاريع" },
               { label: "العملاء", value: ov.totalClients || 0, icon: Users, color: "text-black dark:text-white bg-black/[0.04] dark:bg-white/[0.06]", sub: "عميل مسجّل" },

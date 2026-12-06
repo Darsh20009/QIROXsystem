@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, CheckCircle2, Clock3, Search, RefreshCw, Pencil, Save } from "lucide-react";
+import { AlertCircle, Archive, CheckCircle2, Clock3, Search, RefreshCw, Pencil, RotateCcw, Save } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -27,6 +27,8 @@ type Props = {
   canManageProjectSubscriptions?: boolean;
   variant?: "section" | "tableRows";
   recordsOverride?: HistoricalProjectRecord[];
+  deletedView?: boolean;
+  canArchive?: boolean;
 };
 
 type EditForm = {
@@ -40,6 +42,11 @@ type EditForm = {
   durationDays: string;
   subscriptionStatus: HistoricalProjectRecord["subscriptionStatus"];
   subscriptionExpiryText: string;
+  trackingStatus: HistoricalProjectRecord["trackingStatus"];
+  repositoryUrl: string;
+  deploymentUrl: string;
+  technologyStack: string;
+  technicalNotes: string;
 };
 
 const emptyEditForm: EditForm = {
@@ -53,6 +60,11 @@ const emptyEditForm: EditForm = {
   durationDays: "",
   subscriptionStatus: "unknown",
   subscriptionExpiryText: "",
+  trackingStatus: "completed",
+  repositoryUrl: "",
+  deploymentUrl: "",
+  technologyStack: "",
+  technicalNotes: "",
 };
 
 function LoadingRows() {
@@ -67,6 +79,8 @@ export function HistoricalProjectsSection({
   canManageProjectSubscriptions = false,
   variant = "section",
   recordsOverride,
+  deletedView = false,
+  canArchive = false,
 }: Props) {
   const { lang, dir } = useI18n();
   const L = lang === "ar";
@@ -108,6 +122,11 @@ export function HistoricalProjectsSection({
           durationDays: parsedDays,
           subscriptionStatus: editForm.subscriptionStatus,
           subscriptionExpiryText: editForm.subscriptionExpiryText,
+          trackingStatus: editForm.trackingStatus,
+          repositoryUrl: editForm.repositoryUrl,
+          deploymentUrl: editForm.deploymentUrl,
+          technologyStack: editForm.technologyStack,
+          technicalNotes: editForm.technicalNotes,
         }),
       });
       const body = await response.json().catch(() => ({}));
@@ -120,6 +139,29 @@ export function HistoricalProjectsSection({
       setSaveError("");
     },
     onError: (error: Error) => setSaveError(error.message),
+  });
+  const archiveMutation = useMutation({
+    mutationFn: async (record: HistoricalProjectRecord) => {
+      const response = await fetch(
+        `/api/admin/projects/historical/${record.id}${deletedView ? "/restore" : ""}`,
+        { method: deletedView ? "POST" : "DELETE", credentials: "include" },
+      );
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(body.error || (L ? "تعذر حفظ التغيير" : "Could not update project"));
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: HISTORICAL_PROJECTS_QUERY_KEY }),
+  });
+  const bulkTrackingMutation = useMutation({
+    mutationFn: async () => {
+      const response = await fetch("/api/admin/projects/historical/bulk/tracking-status", {
+        method: "PATCH",
+        credentials: "include",
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(body.error || (L ? "تعذر تحديث الحالة" : "Could not update status"));
+      return body as { updatedCount: number };
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: HISTORICAL_PROJECTS_QUERY_KEY }),
   });
 
   const openEditor = (record: HistoricalProjectRecord) => {
@@ -136,6 +178,11 @@ export function HistoricalProjectsSection({
       durationDays: record.durationDays === null ? "" : String(record.durationDays),
       subscriptionStatus: record.subscriptionStatus || "unknown",
       subscriptionExpiryText: record.subscriptionExpiryText || "",
+      trackingStatus: record.trackingStatus || "completed",
+      repositoryUrl: record.repositoryUrl || "",
+      deploymentUrl: record.deploymentUrl || "",
+      technologyStack: record.technologyStack || "",
+      technicalNotes: record.technicalNotes || "",
     });
   };
   useEffect(() => {
@@ -207,8 +254,35 @@ export function HistoricalProjectsSection({
               </SelectContent>
             </Select>
           </EditField>
+          <EditField label={L ? "حالة المتابعة الحالية" : "Current tracking status"}>
+            <Select value={editForm.trackingStatus} onValueChange={(value: EditForm["trackingStatus"]) => setEditForm((current) => ({ ...current, trackingStatus: value }))}>
+              <SelectTrigger><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="not_started">{L ? "لم يبدأ" : "Not started"}</SelectItem>
+                <SelectItem value="in_progress">{L ? "قيد التنفيذ" : "In progress"}</SelectItem>
+                <SelectItem value="blocked">{L ? "متوقف" : "Blocked"}</SelectItem>
+                <SelectItem value="completed">{L ? "مكتمل" : "Completed"}</SelectItem>
+              </SelectContent>
+            </Select>
+          </EditField>
           <EditField label={L ? "تاريخ الانتهاء كما ورد بلا سنة" : "Recorded expiry text, without a year"} className="sm:col-span-2">
             <Textarea value={editForm.subscriptionExpiryText} maxLength={80} onChange={(event) => setEditForm((current) => ({ ...current, subscriptionExpiryText: event.target.value }))} rows={2} />
+          </EditField>
+          <div className="sm:col-span-2 border-t border-black/10 pt-3">
+            <p className="text-xs font-bold text-black">{L ? "البيانات التقنية" : "Technical details"}</p>
+            <p className="mt-1 text-[11px] text-black/45">{L ? "الحقول الفارغة غير واردة في المصدر؛ أضف القيم المؤكدة فقط." : "Blank fields were not in the source; enter only verified details."}</p>
+          </div>
+          <EditField label={L ? "رابط المستودع" : "Repository URL"}>
+            <Input type="url" inputMode="url" value={editForm.repositoryUrl} maxLength={2048} onChange={(event) => setEditForm((current) => ({ ...current, repositoryUrl: event.target.value }))} placeholder="https://" />
+          </EditField>
+          <EditField label={L ? "رابط النشر" : "Deployment URL"}>
+            <Input type="url" inputMode="url" value={editForm.deploymentUrl} maxLength={2048} onChange={(event) => setEditForm((current) => ({ ...current, deploymentUrl: event.target.value }))} placeholder="https://" />
+          </EditField>
+          <EditField label={L ? "التقنيات المستخدمة" : "Technology stack"} className="sm:col-span-2">
+            <Input value={editForm.technologyStack} maxLength={500} onChange={(event) => setEditForm((current) => ({ ...current, technologyStack: event.target.value }))} placeholder={L ? "غير مذكورة" : "Not provided"} />
+          </EditField>
+          <EditField label={L ? "ملاحظات تقنية" : "Technical notes"} className="sm:col-span-2">
+            <Textarea value={editForm.technicalNotes} maxLength={4000} onChange={(event) => setEditForm((current) => ({ ...current, technicalNotes: event.target.value }))} rows={4} />
           </EditField>
         </div>
         {saveError && <p role="alert" className="rounded-xl bg-rose-50 px-3 py-2 text-sm text-rose-800">{saveError}</p>}
@@ -226,6 +300,33 @@ export function HistoricalProjectsSection({
   if (variant === "tableRows") {
     return (
       <>
+        {!deletedView && canArchive && records.length > 0 && (
+          <tr>
+            <td colSpan={7 + (canManageProjectSubscriptions ? 1 : 0)} className="p-3">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-50 px-3 py-2">
+                <div className="text-[11px] text-slate-600">
+                  {L ? "حالة التسليم الأصلية تبقى محفوظة؛ حالة المتابعة منفصلة." : "Source delivery status is preserved; tracking status is separate."}
+                  {bulkTrackingMutation.isSuccess && <span className="ms-2 font-semibold text-emerald-700">{L ? `تم تحديث ${bulkTrackingMutation.data?.updatedCount || 0} سجل` : `Updated ${bulkTrackingMutation.data?.updatedCount || 0} records`}</span>}
+                  {bulkTrackingMutation.isError && <span role="alert" className="ms-2 text-rose-700">{bulkTrackingMutation.error instanceof Error ? bulkTrackingMutation.error.message : ""}</span>}
+                </div>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={bulkTrackingMutation.isPending}
+                  onClick={() => {
+                    if (window.confirm(L
+                      ? `تعيين حالة المتابعة إلى «قيد التنفيذ» لكل السجلات غير المؤرشفة (${data?.recordCount || records.length}) مع إبقاء حالة التسليم الأصلية؟`
+                      : `Set current tracking to in progress for ${data?.recordCount || records.length} non-archived records while preserving original delivery status?`)) {
+                      bulkTrackingMutation.mutate();
+                    }
+                  }}
+                >
+                  {bulkTrackingMutation.isPending ? (L ? "جارٍ التحديث…" : "Updating…") : (L ? "تعيين الكل قيد التنفيذ" : "Set all in progress")}
+                </Button>
+              </div>
+            </td>
+          </tr>
+        )}
         {records.map((record) => (
           <tr key={record.id} className="border-b border-black/[0.03] hover:bg-black/[0.02]" data-testid={`row-completed-project-${record.id}`}>
             <td className="p-4">
@@ -251,7 +352,12 @@ export function HistoricalProjectsSection({
                 {record.subscriptionExpiryText && <p className="mt-1 text-[10px] text-black/35">{L ? "الانتهاء كما ورد:" : "Expiry as listed:"} {record.subscriptionExpiryText}</p>}
               </td>
             )}
-            <td className="p-4"><span className="rounded-full border border-emerald-800/15 bg-emerald-50 px-2.5 py-1 text-xs text-emerald-800">{L ? "مكتمل" : "Completed"}</span></td>
+            <td className="p-4">
+              <span className={`rounded-full border px-2.5 py-1 text-xs ${record.trackingStatus === "in_progress" ? "border-sky-800/15 bg-sky-50 text-sky-800" : record.trackingStatus === "blocked" ? "border-amber-800/15 bg-amber-50 text-amber-800" : record.trackingStatus === "not_started" ? "border-slate-800/15 bg-slate-50 text-slate-700" : "border-emerald-800/15 bg-emerald-50 text-emerald-800"}`}>
+                {record.trackingStatus === "in_progress" ? (L ? "قيد التنفيذ" : "In progress") : record.trackingStatus === "blocked" ? (L ? "متوقف" : "Blocked") : record.trackingStatus === "not_started" ? (L ? "لم يبدأ" : "Not started") : (L ? "مكتمل" : "Completed")}
+              </span>
+              <p className="mt-1 text-[9px] text-black/35">{L ? `التسليم في المصدر: ${record.deliveryStatus === "completed" ? "مكتمل" : "غير مؤكد"}` : `Source delivery: ${record.deliveryStatus === "completed" ? "completed" : "unconfirmed"}`}</p>
+            </td>
             <td className="p-4 text-xs text-black/55">{record.assignedLabel || (L ? "غير محدد" : "Unspecified")}</td>
             <td className="p-4 text-sm font-semibold text-black/70">
               {record.contractAmount === null ? "—" : record.contractAmount.toLocaleString()}
@@ -259,7 +365,26 @@ export function HistoricalProjectsSection({
             </td>
             <td className="p-4 text-xs text-black/40">{record.sourceDateText || "—"}</td>
             <td className="p-4 text-left">
-              {canEdit && <Button size="sm" variant="outline" className="h-8" onClick={() => openEditor(record)}>{L ? "تعديل" : "Edit"}</Button>}
+              <div className="flex items-center justify-end gap-1">
+                {canEdit && !deletedView && <Button size="sm" variant="outline" className="h-8" onClick={() => openEditor(record)}>{L ? "تعديل" : "Edit"}</Button>}
+                {canArchive && (
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    className="h-8 w-8"
+                    disabled={archiveMutation.isPending}
+                    title={deletedView ? (L ? "استعادة المشروع" : "Restore project") : (L ? "أرشفة قابلة للاستعادة" : "Archive and restore later")}
+                    onClick={() => {
+                      const confirmed = window.confirm(deletedView
+                        ? (L ? "استعادة هذا المشروع إلى القائمة؟" : "Restore this project to the list?")
+                        : (L ? "أرشفة هذا المشروع؟ لن تُحذف الفواتير أو المدفوعات، ويمكن استعادته." : "Archive this project? Invoices and payments remain; it can be restored."));
+                      if (confirmed) archiveMutation.mutate(record);
+                    }}
+                  >
+                    {deletedView ? <RotateCcw className="h-4 w-4" /> : <Archive className="h-4 w-4" />}
+                  </Button>
+                )}
+              </div>
             </td>
           </tr>
         ))}

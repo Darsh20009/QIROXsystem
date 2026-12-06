@@ -27,6 +27,8 @@ import { registerDraftProjectRoutes } from "./domains/draft-projects/routes";
 import { registerSaasBuilderRoutes } from "./domains/saas-builder/routes";
 import { registerProjectBrandingRoutes } from "./domains/saas-builder/branding-routes";
 import {
+  createBulkHistoricalTrackingStatusHandler,
+  createHistoricalProjectArchiveHandler,
   createHistoricalProjectEditHandler,
   createHistoricalProjectsHandler,
   HISTORICAL_PROJECT_ROUTES,
@@ -3281,11 +3283,13 @@ export async function registerRoutes(
     const currentRole = (req.user as any).role;
     const currentUserId = String((req.user as any).id || (req.user as any)._id);
     const { OrderModel } = await import("./models");
+    const includeArchived = req.query.includeArchived === "1";
+    if (includeArchived && !["admin", "owner"].includes(currentRole)) return res.sendStatus(403);
     const page = parseInt(req.query.page as string) || 0;
     const limit = Math.min(200, Math.max(1, parseInt(req.query.limit as string) || 50));
     const search = (req.query.search as string || "").trim();
     const statusFilter = req.query.status as string;
-    const filter: any = {};
+    const filter: any = { archivedAt: includeArchived ? { $ne: null } : null };
     // Regular employees only see orders assigned to them. assignedTo is kept
     // as the legacy primary assignee; assignedToIds is the complete list.
     const fullAccessRoles = ["admin", "manager", "owner", "accountant", "sales_manager", "data_entry"];
@@ -3328,7 +3332,7 @@ export async function registerRoutes(
     }
     // Backward-compat: no page param → return array (capped at 500)
     const orders = await attachAdminProjectSubscriptionSummaries(
-      await storage.getOrdersWithUsers(),
+      await storage.getOrdersWithUsers(filter),
       ["admin", "manager"].includes(currentRole),
     );
     res.json(currentRole === "data_entry" ? orders.map(redactOrderForDataEntry) : orders);
@@ -3431,6 +3435,39 @@ export async function registerRoutes(
       }
     }
     res.json(isDataEntry ? redactOrderForDataEntry(order) : order);
+  });
+
+  app.post("/api/admin/orders/:id/archive", async (req, res) => {
+    if (!req.isAuthenticated() || !["admin", "owner"].includes((req.user as any).role)) return res.sendStatus(403);
+    if (!/^[a-f\d]{24}$/i.test(req.params.id)) return res.status(400).json({ error: "معرّف الطلب غير صالح" });
+    try {
+      const { OrderModel } = await import("./models");
+      const actorId = (req.user as any)._id || (req.user as any).id;
+      const result = await OrderModel.updateOne(
+        { _id: req.params.id, archivedAt: null },
+        { $set: { archivedAt: new Date(), archivedBy: actorId } },
+      );
+      if (!result.modifiedCount) return res.status(404).json({ error: "الطلب غير موجود أو مؤرشف بالفعل" });
+      res.json({ ok: true, archived: true });
+    } catch (err: any) {
+      res.status(500).json({ error: "تعذر أرشفة الطلب" });
+    }
+  });
+
+  app.post("/api/admin/orders/:id/restore", async (req, res) => {
+    if (!req.isAuthenticated() || !["admin", "owner"].includes((req.user as any).role)) return res.sendStatus(403);
+    if (!/^[a-f\d]{24}$/i.test(req.params.id)) return res.status(400).json({ error: "معرّف الطلب غير صالح" });
+    try {
+      const { OrderModel } = await import("./models");
+      const result = await OrderModel.updateOne(
+        { _id: req.params.id, archivedAt: { $ne: null } },
+        { $set: { archivedAt: null, archivedBy: null } },
+      );
+      if (!result.modifiedCount) return res.status(404).json({ error: "الطلب غير موجود أو غير مؤرشف" });
+      res.json({ ok: true, archived: false });
+    } catch (err: any) {
+      res.status(500).json({ error: "تعذر استعادة الطلب" });
+    }
   });
 
   // DELETE /api/admin/orders/:id — hard delete order/project (admin only)
@@ -9168,6 +9205,13 @@ export async function registerRoutes(
         } = await import("./models");
         const { getFlags, FeatureFlag } = await import("./infrastructure");
         const completedProjectRecordsEnabled = getFlags().isEnabled(FeatureFlag.LEGACY_PROJECT_ARCHIVE_V1);
+        const { summarizeLegacyProjectArchive } = await import("./domains/legacy-project-archive/summary");
+        const historicalContractSummary = completedProjectRecordsEnabled
+          ? summarizeLegacyProjectArchive(await (LegacyProjectArchiveModel as any)
+              .find({ sourceBatch: "user-project-snapshot-v1", deletedAt: null })
+              .select("contractAmount")
+              .lean())
+          : summarizeLegacyProjectArchive([]);
         const now = new Date();
 
         const [
@@ -9198,7 +9242,7 @@ export async function registerRoutes(
           (OrderModel as any).countDocuments({ status: "in_progress" }),
           (OrderModel as any).countDocuments({ status: "completed" }),
           completedProjectRecordsEnabled
-            ? (LegacyProjectArchiveModel as any).countDocuments({ sourceBatch: "user-project-snapshot-v1", deliveryStatus: "completed" })
+            ? (LegacyProjectArchiveModel as any).countDocuments({ sourceBatch: "user-project-snapshot-v1", deliveryStatus: "completed", deletedAt: null })
             : Promise.resolve(0),
           (InvoiceModel as any).countDocuments(),
           (InvoiceModel as any).countDocuments({ status: { $in: ["draft", "sent"] } }),
@@ -9248,6 +9292,9 @@ export async function registerRoutes(
             totalClients, totalEmployees, totalRevenue,
             totalOrders, pendingOrders, inProgressOrders, completedOrders,
             completedProjects: completedOrders + completedImportedProjects,
+            historicalContractValueTotal: historicalContractSummary.contractValueTotal,
+            historicalPricedProjectCount: historicalContractSummary.pricedRecordCount,
+            historicalProjectRecordCount: historicalContractSummary.recordCount,
             totalInvoices, unpaidInvoices,
             totalReceipts, totalTransactions,
             totalSupportTickets, openSupportTickets,
@@ -12587,16 +12634,35 @@ export async function registerRoutes(
       const { getFlags, FeatureFlag } = await import("./infrastructure");
       return getFlags().isEnabled(FeatureFlag.LEGACY_PROJECT_ARCHIVE_V1);
     },
-    readRecords: async () => {
+    readRecords: async (includeDeleted) => {
       const { LegacyProjectArchiveModel } = await import("./models");
       return await LegacyProjectArchiveModel
-        .find({ sourceBatch: "user-project-snapshot-v1" })
+        .find({
+          sourceBatch: "user-project-snapshot-v1",
+          deletedAt: includeDeleted ? { $ne: null } : null,
+        })
         .sort({ sourceOrdinal: 1 })
         .lean() as any[];
     },
     onError: (error: any) => {
       console.error("[LegacyProjectArchive] list failed:", error?.message || error);
     },
+  }));
+
+  app.patch("/api/admin/projects/historical/bulk/tracking-status", createBulkHistoricalTrackingStatusHandler({
+    isEnabled: async () => {
+      const { getFlags, FeatureFlag } = await import("./infrastructure");
+      return getFlags().isEnabled(FeatureFlag.LEGACY_PROJECT_ARCHIVE_V1);
+    },
+    updateAll: async (status, editorId) => {
+      const { LegacyProjectArchiveModel } = await import("./models");
+      const result = await LegacyProjectArchiveModel.updateMany(
+        { sourceBatch: "user-project-snapshot-v1", deletedAt: null },
+        { $set: { trackingStatus: status, trackingStatusUpdatedAt: new Date(), trackingStatusUpdatedBy: editorId } },
+      );
+      return result.modifiedCount || 0;
+    },
+    onError: (error: any) => console.error("[LegacyProjectArchive] bulk status update failed:", error?.message || error),
   }));
 
   app.patch("/api/admin/projects/historical/:id", createHistoricalProjectEditHandler({
@@ -12609,7 +12675,11 @@ export async function registerRoutes(
       return await LegacyProjectArchiveModel.findOneAndUpdate(
         { _id: id, sourceBatch: "user-project-snapshot-v1" },
         {
-          $set: { ...patch, lastEditedBy: editorId },
+          $set: {
+            ...patch,
+            lastEditedBy: editorId,
+            ...(patch.trackingStatus ? { trackingStatusUpdatedAt: new Date(), trackingStatusUpdatedBy: editorId } : {}),
+          },
           $currentDate: { lastEditedAt: true },
         },
         { new: true, runValidators: true },
@@ -12618,6 +12688,40 @@ export async function registerRoutes(
     onError: (error: any) => {
       console.error("[LegacyProjectArchive] edit failed:", error?.message || error);
     },
+  }));
+
+  app.delete("/api/admin/projects/historical/:id", createHistoricalProjectArchiveHandler({
+    archived: true,
+    isEnabled: async () => {
+      const { getFlags, FeatureFlag } = await import("./infrastructure");
+      return getFlags().isEnabled(FeatureFlag.LEGACY_PROJECT_ARCHIVE_V1);
+    },
+    setArchived: async (id, archived, actorId) => {
+      const { LegacyProjectArchiveModel } = await import("./models");
+      const result = await LegacyProjectArchiveModel.updateOne(
+        { _id: id, sourceBatch: "user-project-snapshot-v1", deletedAt: archived ? null : { $ne: null } },
+        { $set: { deletedAt: archived ? new Date() : null, deletedBy: archived ? actorId : null } },
+      );
+      return result.modifiedCount > 0;
+    },
+    onError: (error: any) => console.error("[LegacyProjectArchive] archive failed:", error?.message || error),
+  }));
+
+  app.post("/api/admin/projects/historical/:id/restore", createHistoricalProjectArchiveHandler({
+    archived: false,
+    isEnabled: async () => {
+      const { getFlags, FeatureFlag } = await import("./infrastructure");
+      return getFlags().isEnabled(FeatureFlag.LEGACY_PROJECT_ARCHIVE_V1);
+    },
+    setArchived: async (id, archived, actorId) => {
+      const { LegacyProjectArchiveModel } = await import("./models");
+      const result = await LegacyProjectArchiveModel.updateOne(
+        { _id: id, sourceBatch: "user-project-snapshot-v1", deletedAt: { $ne: null } },
+        { $set: { deletedAt: archived ? new Date() : null, deletedBy: archived ? actorId : null } },
+      );
+      return result.modifiedCount > 0;
+    },
+    onError: (error: any) => console.error("[LegacyProjectArchive] restore failed:", error?.message || error),
   }));
 
   app.get("/api/admin/finance/summary", async (req, res) => {

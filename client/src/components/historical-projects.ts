@@ -10,6 +10,12 @@ export type HistoricalProjectRecord = {
   daysRemaining: number | null;
   durationDays: number | null;
   projectStage: string;
+  trackingStatus: "not_started" | "in_progress" | "blocked" | "completed";
+  repositoryUrl: string;
+  deploymentUrl: string;
+  technologyStack: string;
+  technicalNotes: string;
+  isDeleted: boolean;
   assignedLabel: string;
   contractAmount: number | null;
   sourceDateText: string;
