@@ -646,7 +646,11 @@ export function registerSandboxRoutes(app: Express, httpServer?: HttpServer): vo
       for (const [filePath, content] of Object.entries(tmpl.files)) {
         fsWrite(projectId, filePath, content);
       }
-      fsWrite(projectId, ".gitignore", ".env\n.env.*\n*.pem\n*.key\nnode_modules/\ndist/\n.next/\n.qirox-home/\n.qirox-tmp/\n");
+      fsWrite(
+        projectId,
+        ".gitignore",
+        ".env\n.env.*\n!.env.example\n!.env.sample\n!.env.template\n.npmrc\n*.pem\n*.key\n*.p12\n*.pfx\n*.jks\n*.keystore\nnode_modules/\ndist/\n.next/\n.qirox-home/\n.qirox-tmp/\n",
+      );
 
       await syncDiskToDb(projectId, project._id);
 
@@ -1837,7 +1841,7 @@ ${activeMode === "edit" ? "المطلوب تعديل الكود الموجود �
         return res.status(409).json({ error: "توجد ملفات أو قيم اعتماد يجب إزالتها قبل الحفظ.", blocked: review.blocked });
       }
 
-      const { getGitHubCloneUrls, normalizeGitBranch, sanitizeGitOperationError } = await import("./sandbox-git-ops");
+      const { getGitHubCloneUrls, isProtectedGitBranch, normalizeGitBranch, sanitizeGitOperationError } = await import("./sandbox-git-ops");
       const { resolveGitHubToken, githubFetch } = await import("./github-repositories");
       const { getProjectDir } = await import("./sandbox-fs");
       const { SandboxProjectModel } = await import("./models");
@@ -1852,11 +1856,12 @@ ${activeMode === "edit" ? "المطلوب تعديل الكود الموجود �
       if (apiRepo?.permissions?.push === false) {
         return res.status(403).json({ error: "حساب GitHub المتصل لا يملك صلاحية الكتابة في هذا المستودع." });
       }
-      const baseBranch = String(ctx.project.githubBranch || apiRepo.default_branch || "main");
+      const defaultBranch = String(apiRepo.default_branch || "main");
+      const baseBranch = String(ctx.project.githubBranch || defaultBranch);
       const targetBranch = normalizeGitBranch(
         ctx.project.githubWorkingBranch || `qirox/workspace-${String(ctx.project._id).slice(-8)}`,
       );
-      if (targetBranch === baseBranch || ["main", "master"].includes(targetBranch.toLowerCase())) {
+      if (isProtectedGitBranch(targetBranch, baseBranch, defaultBranch)) {
         return res.status(409).json({ error: "لن تُرفع التغييرات إلى الفرع الأساسي؛ استخدم فرع مراجعة مستقل." });
       }
 

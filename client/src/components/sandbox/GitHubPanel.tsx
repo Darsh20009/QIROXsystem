@@ -302,28 +302,12 @@ export function GitHubPanel({ projectId, adminOrderId, beforePush }: GitHubPanel
     return (
       <div className="flex h-full items-center justify-center gap-2 p-6 text-sm text-muted-foreground">
         <Loader2 className="h-4 w-4 animate-spin" />
-        {ar ? "جارٍ التحقق من إعدادات GitHub الآمنة…" : "Checking safe GitHub settings…"}
+        {ar ? "جارٍ التحقق من إعدادات GitHub…" : "Checking GitHub settings…"}
       </div>
     );
   }
 
-  if (featureFlagsError || !safeGitHubEnabled) {
-    return (
-      <div className="flex flex-col gap-3 p-4">
-        <div className="flex items-center gap-2">
-          <SiGithub className="h-4 w-4" />
-          <span className="text-sm font-medium">GitHub</span>
-        </div>
-        <div className="rounded-xl border border-border bg-muted/20 p-4 text-sm leading-6 text-muted-foreground">
-          {featureFlagsError
-            ? (ar ? "تعذر التحقق من حالة GitHub الآمنة. لم يتم تفعيل أي رفع." : "Could not verify the safe GitHub setting. No push was enabled.")
-            : (ar ? "مسار GitHub الآمن قيد الفحص في هذه البيئة. لم يتم تغيير المستودع أو نشر المشروع." : "The safe GitHub flow is still being verified in this environment. No repository was changed or deployed.")}
-        </div>
-      </div>
-    );
-  }
-
-  if (!adminOrderId) {
+  if (!adminOrderId && !featureFlagsLoading && !featureFlagsError && safeGitHubEnabled) {
     const isConnected = Boolean(githubConnection?.connected);
     const currentRepo = String(workspaceProject?.githubRepo || "");
     return (

@@ -60,7 +60,7 @@ test("simulation stays available but is explicitly separate from configured real
     assert.equal(simulation?.deployable, true);
     assert.match(simulation?.description || "", /لا ينشئ خدمة خارجية/);
     assert.throws(() => assertProviderReady("vercel"), /غير متصل/);
-    assert.throws(() => assertProviderReady("railway"), /متوقف مؤقتاً/);
+    assert.throws(() => assertProviderReady("railway"), /إيقاف موفري النشر/);
     assert.doesNotThrow(() => assertProviderReady("simulation"));
     assert.equal(isRealDeployment({ provider: "simulation", isSimulated: true }), false);
     assert.equal(isRealDeployment({ provider: "vercel", isSimulated: false }), true);

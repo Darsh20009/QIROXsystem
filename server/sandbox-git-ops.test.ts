@@ -9,6 +9,7 @@ import {
   getGitHubCloneUrls,
   getUnsafeGitPathReason,
   getWorkspaceGitDiff,
+  isProtectedGitBranch,
   normalizeGitBranch,
   projectHasVisibleFiles,
   replaceDirectoryFromClone,
@@ -40,6 +41,12 @@ test("GitHub push review blocks credential files and recognizable secrets", () =
   assert.equal(findCredentialLeak("GH_TOKEN=ghp_123456789012345678901234567890123456"), "رمز GitHub");
   assert.equal(findCredentialLeak("const key = 'AIza12345678901234567890123456789012345'"), "مفتاح Google API");
   assert.equal(findCredentialLeak("API_KEY=your_example_value_goes_here"), null);
+});
+
+test("feature branch protection blocks the configured and GitHub default branches", () => {
+  assert.equal(isProtectedGitBranch("qirox/workspace-12345678", "main", "main"), false);
+  assert.equal(isProtectedGitBranch("develop", "main", "develop"), true);
+  assert.equal(isProtectedGitBranch("MAIN", "main", "main"), true);
 });
 
 test("workspace diff includes new and modified files without changing Git staging", async () => {

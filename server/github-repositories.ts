@@ -473,7 +473,27 @@ ${(requirements.length ? requirements : ["Requirements will be confirmed during 
     { path: "src/project-config.js", content: configJs, encoding: "utf-8" },
     { path: "public/qirox-icon.png", content: logoBase64, encoding: "base64" },
     { path: "index.html", content: createProjectDashboardHtml({ projectName, businessName, concept, audience, features, techStack }), encoding: "utf-8" },
-    { path: ".gitignore", content: "node_modules/\n.env\n.DS_Store\n", encoding: "utf-8" },
+    {
+      path: ".gitignore",
+      content: [
+        "node_modules/",
+        ".env",
+        ".env.*",
+        "!.env.example",
+        "!.env.sample",
+        "!.env.template",
+        ".npmrc",
+        "*.pem",
+        "*.key",
+        "*.p12",
+        "*.pfx",
+        "*.jks",
+        "*.keystore",
+        ".DS_Store",
+        "",
+      ].join("\n"),
+      encoding: "utf-8",
+    },
   ];
   const tree = [];
   for (const file of files) {

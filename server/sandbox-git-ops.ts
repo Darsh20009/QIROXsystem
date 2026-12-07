@@ -69,6 +69,17 @@ export function normalizeGitBranch(value: unknown): string {
   return branch;
 }
 
+export function isProtectedGitBranch(value: unknown, baseBranch: unknown, defaultBranch: unknown): boolean {
+  const branch = String(value || "").trim().toLowerCase();
+  const protectedNames = new Set([
+    String(baseBranch || "").trim().toLowerCase(),
+    String(defaultBranch || "").trim().toLowerCase(),
+    "main",
+    "master",
+  ].filter(Boolean));
+  return protectedNames.has(branch);
+}
+
 const SAFE_ENV_EXAMPLES = new Set([".env.example", ".env.sample", ".env.template"]);
 const PRIVATE_FILE_EXTENSIONS = new Set([".pem", ".key", ".p12", ".pfx", ".p7b", ".p7c", ".jks", ".keystore", ".mobileprovision"]);
 
@@ -132,8 +143,16 @@ export function findCredentialLeak(value: unknown): string | null {
  */
 export async function getWorkspaceGitDiff(projectDir: string): Promise<string> {
   const temporaryIndex = path.join(os.tmpdir(), `qirox-git-index-${crypto.randomUUID()}`);
-  const indexPath = path.join(projectDir, ".git", "index");
   try {
+    const indexResult = await execFileAsync("git", ["rev-parse", "--git-path", "index"], {
+      cwd: projectDir,
+      encoding: "utf8",
+      maxBuffer: 16 * 1024,
+    });
+    const reportedIndexPath = String(indexResult.stdout || "").trim();
+    const indexPath = path.isAbsolute(reportedIndexPath)
+      ? reportedIndexPath
+      : path.resolve(projectDir, reportedIndexPath);
     await fs.copyFile(indexPath, temporaryIndex);
   } catch (error: any) {
     if (error?.code !== "ENOENT") throw error;
