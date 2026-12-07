@@ -440,6 +440,72 @@ function invalidateProxy(projectId: string, port: number): void {
   proxyCache.delete(`${projectId}:${port}:ws`);
 }
 
+async function inspectSandboxGitChanges(projectId: string, project: any) {
+  const { simpleGit } = await import("simple-git");
+  const { getProjectDir, safePath } = await import("./sandbox-fs");
+  const { findCredentialLeak, getUnsafeGitPathReason, getWorkspaceGitDiff } = await import("./sandbox-git-ops");
+  const fs = await import("node:fs/promises");
+  const dir = getProjectDir(projectId);
+  const git = simpleGit(dir);
+  const [status, branch] = await Promise.all([git.status(), git.branch()]);
+  const files = (status.files || []).map((file: any) => ({
+    path: String(file.path || ""),
+    from: file.from ? String(file.from) : "",
+    status: file.index === "?" && file.working_dir === "?"
+      ? "new"
+      : file.index === "D" || file.working_dir === "D"
+        ? "deleted"
+        : file.index === "R" || file.working_dir === "R"
+          ? "renamed"
+          : "modified",
+  }));
+  const blocked: Array<{ path: string; reason: string }> = [];
+
+  if (files.length > 300) {
+    blocked.push({ path: "", reason: "التغييرات كثيرة جدًا لفحصها في طلب واحد" });
+  }
+  for (const file of files.slice(0, 300)) {
+    for (const candidate of [file.from, file.path].filter(Boolean)) {
+      const reason = getUnsafeGitPathReason(candidate);
+      if (reason) blocked.push({ path: candidate, reason });
+    }
+    if (file.status === "deleted" || !file.path) continue;
+    try {
+      const absolutePath = safePath(projectId, file.path);
+      const fileInfo = await fs.lstat(absolutePath);
+      if (fileInfo.isSymbolicLink()) {
+        blocked.push({ path: file.path, reason: "الروابط الرمزية لا تُرفع من مساحة العمل" });
+        continue;
+      }
+      if (!fileInfo.isFile()) continue;
+      if (fileInfo.size > 1_000_000) {
+        blocked.push({ path: file.path, reason: "الملف أكبر من حد الفحص الآمن" });
+        continue;
+      }
+      const content = await fs.readFile(absolutePath, "utf8");
+      if (content.includes("\0")) continue;
+      const leak = findCredentialLeak(content);
+      if (leak) blocked.push({ path: file.path, reason: `اكتُشفت ${leak}` });
+    } catch {
+      blocked.push({ path: file.path, reason: "تعذر فحص الملف؛ لم يُسمح برفعه" });
+    }
+  }
+
+  const diff = await getWorkspaceGitDiff(dir);
+  const branchName = String(branch.current || "");
+  const snapshot = JSON.stringify({ branch: branchName, files, diff });
+  return {
+    branch: branchName,
+    baseBranch: String(project.githubBranch || "main"),
+    workingBranch: String(project.githubWorkingBranch || ""),
+    isClean: status.isClean(),
+    files,
+    diff,
+    reviewHash: crypto.createHash("sha256").update(snapshot).digest("hex"),
+    blocked,
+  };
+}
+
 export function registerSandboxRoutes(app: Express, httpServer?: HttpServer): void {
   registerSandboxReviewRoutes(app, requireProjectAccess);
   registerE2BRuntimeRoutes(app, requireProjectAccess, async (projectId) => {
@@ -580,7 +646,11 @@ export function registerSandboxRoutes(app: Express, httpServer?: HttpServer): vo
       for (const [filePath, content] of Object.entries(tmpl.files)) {
         fsWrite(projectId, filePath, content);
       }
-      fsWrite(projectId, ".gitignore", ".env\n.env.*\n*.pem\n*.key\nnode_modules/\ndist/\n.next/\n.qirox-home/\n.qirox-tmp/\n");
+      fsWrite(
+        projectId,
+        ".gitignore",
+        ".env\n.env.*\n!.env.example\n!.env.sample\n!.env.template\n.npmrc\n*.pem\n*.key\n*.p12\n*.pfx\n*.jks\n*.keystore\nnode_modules/\ndist/\n.next/\n.qirox-home/\n.qirox-tmp/\n",
+      );
 
       await syncDiskToDb(projectId, project._id);
 
@@ -1672,6 +1742,226 @@ ${activeMode === "edit" ? "المطلوب تعديل الكود الموجود �
 
   // ── GitHub Integration ────────────────────────────────────────────────────
 
+  app.get("/api/sandbox/projects/:id/github/v2/diff", async (req: Request, res: Response) => {
+    const ctx = await requireProjectAccess(req, res);
+    if (!ctx) return;
+    try {
+      const { getFlags, FeatureFlag } = await import("./infrastructure");
+      if (!getFlags().isEnabled(FeatureFlag.QIROX_BUILD_GITHUB_V2)) {
+        return res.status(404).json({ error: "مراجعة GitHub الجديدة غير مفعلة في هذه البيئة." });
+      }
+      const review = await inspectSandboxGitChanges(String(ctx.project._id), ctx.project);
+      res.json({
+        ...review,
+        canPush: !review.isClean && review.blocked.length === 0,
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message || "تعذر فحص تغييرات GitHub" });
+    }
+  });
+
+  app.post("/api/sandbox/projects/:id/github/v2/import", async (req: Request, res: Response) => {
+    const ctx = await requireProjectAccess(req, res);
+    if (!ctx) return;
+    try {
+      const { getFlags, FeatureFlag } = await import("./infrastructure");
+      if (!getFlags().isEnabled(FeatureFlag.QIROX_BUILD_GITHUB_V2)) {
+        return res.status(404).json({ error: "ربط GitHub الجديد غير مفعّل في هذه البيئة." });
+      }
+      if (req.body?.pat) {
+        return res.status(400).json({ error: "لا ترسل رموز GitHub داخل الطلب؛ اربط الحساب من زر الاتصال." });
+      }
+      const { repoUrl, branch, replaceExisting } = req.body || {};
+      if (!repoUrl) return res.status(400).json({ error: "رابط المستودع مطلوب" });
+      const { simpleGit } = await import("simple-git");
+      const { ensureProjectDir, getProjectDir, listTree } = await import("./sandbox-fs");
+      const { getGitHubCloneUrls, normalizeGitBranch, projectHasVisibleFiles, replaceDirectoryFromClone, sanitizeGitOperationError } = await import("./sandbox-git-ops");
+      const { SandboxProjectModel } = await import("./models");
+      const { resolveGitHubToken } = await import("./github-repositories");
+      const pid = String(ctx.project._id);
+      if (projectHasVisibleFiles(listTree(pid, "", 20)) && replaceExisting !== true) {
+        return res.status(409).json({ error: "استيراد هذا المستودع سيستبدل ملفات مساحة العمل. أكد الاستبدال أولاً." });
+      }
+      const token = await resolveGitHubToken(req);
+      const urls = getGitHubCloneUrls(repoUrl, token);
+      const selectedBranch = normalizeGitBranch(branch || "main");
+      ensureProjectDir(pid);
+      const dir = getProjectDir(pid);
+      await replaceDirectoryFromClone(
+        dir,
+        async (temporaryPath) => {
+          await simpleGit().clone(urls.cloneUrl, temporaryPath, ["--branch", selectedBranch, "--depth", "1"]);
+          const importedGit = simpleGit(temporaryPath);
+          await importedGit.remote(["set-url", "origin", urls.publicUrl]);
+        },
+        async () => {
+          await syncDiskToDb(pid, ctx.project._id);
+          await inferProjectCommands(pid, ctx.project._id);
+        },
+        async () => {
+          await syncDiskToDb(pid, ctx.project._id);
+        },
+      );
+      await SandboxProjectModel.findByIdAndUpdate(ctx.project._id, {
+        githubRepo: urls.publicUrl,
+        githubBranch: selectedBranch,
+        githubWorkingBranch: "",
+      });
+      res.json({ success: true, repository: urls.publicUrl, baseBranch: selectedBranch });
+    } catch (err: any) {
+      const { sanitizeGitOperationError } = await import("./sandbox-git-ops");
+      const token = await import("./github-repositories").then(({ resolveGitHubToken }) => resolveGitHubToken(req).catch(() => ""));
+      res.status((err as any)?.status || 500).json({ error: sanitizeGitOperationError(err, token) });
+    }
+  });
+
+  app.post("/api/sandbox/projects/:id/github/v2/push", async (req: Request, res: Response) => {
+    const ctx = await requireProjectAccess(req, res);
+    if (!ctx) return;
+    let git: any = null;
+    let publicRepoUrl = "";
+    let token = "";
+    try {
+      const { getFlags, FeatureFlag } = await import("./infrastructure");
+      if (!getFlags().isEnabled(FeatureFlag.QIROX_BUILD_GITHUB_V2)) {
+        return res.status(404).json({ error: "حفظ GitHub الآمن غير مفعّل في هذه البيئة." });
+      }
+      if (req.body?.pat || req.body?.repoUrl || req.body?.branch) {
+        return res.status(400).json({ error: "المستودع والفرع والاعتماد تُحدّد من إعدادات مساحة العمل والاتصال الآمن." });
+      }
+      if (req.body?.confirmReview !== true || typeof req.body?.reviewHash !== "string") {
+        return res.status(400).json({ error: "راجع الفرق الظاهر ثم أكّد الحفظ." });
+      }
+      const review = await inspectSandboxGitChanges(String(ctx.project._id), ctx.project);
+      if (review.reviewHash !== req.body.reviewHash) {
+        return res.status(409).json({ error: "تغيّرت الملفات بعد المراجعة. حدّث الفرق وراجعه من جديد." });
+      }
+      if (review.isClean) return res.status(409).json({ error: "لا توجد تغييرات للحفظ." });
+      if (review.blocked.length) {
+        return res.status(409).json({ error: "توجد ملفات أو قيم اعتماد يجب إزالتها قبل الحفظ.", blocked: review.blocked });
+      }
+
+      const { getGitHubCloneUrls, isProtectedGitBranch, normalizeGitBranch, sanitizeGitOperationError } = await import("./sandbox-git-ops");
+      const { resolveGitHubToken, githubFetch } = await import("./github-repositories");
+      const { getProjectDir } = await import("./sandbox-fs");
+      const { SandboxProjectModel } = await import("./models");
+      token = await resolveGitHubToken(req);
+      if (!token) return res.status(409).json({ error: "اربط حساب GitHub أولاً قبل حفظ التغييرات." });
+      const repository = parseGithubRepo(ctx.project.githubRepo);
+      if (!repository) return res.status(409).json({ error: "اربط مستودع GitHub صالحًا بهذه المساحة أولاً." });
+      const apiRepo = await githubFetch(
+        `/repos/${encodeURIComponent(repository.owner)}/${encodeURIComponent(repository.repo)}`,
+        token,
+      );
+      if (apiRepo?.permissions?.push === false) {
+        return res.status(403).json({ error: "حساب GitHub المتصل لا يملك صلاحية الكتابة في هذا المستودع." });
+      }
+      const defaultBranch = String(apiRepo.default_branch || "main");
+      const baseBranch = String(ctx.project.githubBranch || defaultBranch);
+      const targetBranch = normalizeGitBranch(
+        ctx.project.githubWorkingBranch || `qirox/workspace-${String(ctx.project._id).slice(-8)}`,
+      );
+      if (isProtectedGitBranch(targetBranch, baseBranch, defaultBranch)) {
+        return res.status(409).json({ error: "لن تُرفع التغييرات إلى الفرع الأساسي؛ استخدم فرع مراجعة مستقل." });
+      }
+
+      try {
+        const branchInfo = await githubFetch(
+          `/repos/${encodeURIComponent(repository.owner)}/${encodeURIComponent(repository.repo)}/branches/${encodeURIComponent(targetBranch)}`,
+          token,
+        );
+        if (branchInfo?.protected) return res.status(409).json({ error: "فرع المراجعة محمي؛ اختر فرع مراجعة آخر." });
+      } catch (error: any) {
+        if (error?.status !== 404) throw error;
+      }
+
+      const urls = getGitHubCloneUrls(ctx.project.githubRepo, token);
+      publicRepoUrl = urls.publicUrl;
+      git = (await import("simple-git")).simpleGit(getProjectDir(String(ctx.project._id)));
+      const remotes = await git.getRemotes(true);
+      if (!remotes.some((remote: any) => remote.name === "origin")) {
+        await git.remote(["add", "origin", publicRepoUrl]);
+      } else {
+        await git.remote(["set-url", "origin", publicRepoUrl]);
+      }
+      await git.remote(["set-url", "origin", urls.cloneUrl]);
+
+      const localBranches = await git.branchLocal();
+      if (!localBranches.all.includes(targetBranch)) {
+        const remoteBranches = await git.branch(["-r"]);
+        if (remoteBranches.all.includes(`origin/${targetBranch}`)) {
+          await git.fetch("origin", targetBranch);
+          await git.checkout(["-b", targetBranch, `origin/${targetBranch}`]);
+        } else {
+          await git.checkoutLocalBranch(targetBranch);
+        }
+      } else {
+        await git.checkout(targetBranch);
+      }
+
+      const afterCheckout = await inspectSandboxGitChanges(String(ctx.project._id), ctx.project);
+      if (afterCheckout.diff !== review.diff || JSON.stringify(afterCheckout.files) !== JSON.stringify(review.files)) {
+        return res.status(409).json({ error: "تغيّر الفرق عند فتح فرع المراجعة. حدّث المراجعة قبل الحفظ." });
+      }
+      await git.add(["--all"]);
+      const staged = await git.status();
+      if (!staged.staged?.length) return res.status(409).json({ error: "لم تعد هناك تغييرات جاهزة للحفظ." });
+      const message = String(req.body?.commitMessage || "Save reviewed QIROX Build changes").trim().slice(0, 200);
+      const commit = await git.commit(message || "Save reviewed QIROX Build changes");
+      await git.push(["--set-upstream", "origin", targetBranch]);
+      await SandboxProjectModel.findByIdAndUpdate(ctx.project._id, { githubWorkingBranch: targetBranch });
+
+      let pullRequestUrl = "";
+      let pullRequestWarning = "";
+      try {
+        const query = new URLSearchParams({
+          state: "open",
+          head: `${String(repository.owner)}:${targetBranch}`,
+          base: baseBranch,
+        });
+        const openPulls = await githubFetch(
+          `/repos/${encodeURIComponent(repository.owner)}/${encodeURIComponent(repository.repo)}/pulls?${query}`,
+          token,
+        );
+        const pullRequest = Array.isArray(openPulls) && openPulls[0]
+          ? openPulls[0]
+          : await githubFetch(
+              `/repos/${encodeURIComponent(repository.owner)}/${encodeURIComponent(repository.repo)}/pulls`,
+              token,
+              {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  title: `QIROX Build: ${String(ctx.project.name || "workspace").slice(0, 100)}`,
+                  head: targetBranch,
+                  base: baseBranch,
+                  draft: true,
+                  body: "Changes saved from QIROX Build after reviewing the workspace diff. This draft is not a production deployment.",
+                }),
+              },
+            );
+        pullRequestUrl = String(pullRequest?.html_url || "");
+      } catch (error: any) {
+        pullRequestWarning = sanitizeGitOperationError(error, token);
+      }
+      res.json({
+        success: true,
+        pushed: true,
+        branch: targetBranch,
+        commit: commit.commit || "",
+        pullRequestUrl,
+        pullRequestWarning,
+      });
+    } catch (err: any) {
+      const { sanitizeGitOperationError } = await import("./sandbox-git-ops");
+      res.status((err as any)?.status || 500).json({ error: sanitizeGitOperationError(err, token) });
+    } finally {
+      if (git && publicRepoUrl) {
+        try { await git.remote(["set-url", "origin", publicRepoUrl]); } catch { /* do not retain a token in .git/config */ }
+      }
+    }
+  });
+
   app.post("/api/sandbox/projects/:id/github/clone", async (req: Request, res: Response) => {
     const ctx = await requireProjectAccess(req, res);
     if (!ctx) return;
@@ -1721,6 +2011,10 @@ ${activeMode === "edit" ? "المطلوب تعديل الكود الموجود �
   app.post("/api/sandbox/projects/:id/github/import", async (req: Request, res: Response) => {
     const ctx = await requireProjectAccess(req, res);
     if (!ctx) return;
+    const { getFlags, FeatureFlag } = await import("./infrastructure");
+    if (getFlags().isEnabled(FeatureFlag.QIROX_BUILD_GITHUB_V2)) {
+      return res.status(409).json({ error: "استخدم ربط GitHub الآمن الجديد في مساحة العمل." });
+    }
     try {
       const { repoUrl, branch, pat, replaceExisting } = req.body;
       if (!repoUrl) return res.status(400).json({ error: "رابط المستودع مطلوب" });
@@ -1741,8 +2035,7 @@ ${activeMode === "edit" ? "المطلوب تعديل الكود الموجود �
       await replaceDirectoryFromClone(
         dir,
         async (temporaryPath) => {
-          const temporaryGit = simpleGit();
-          await temporaryGit.clone(urls.cloneUrl, temporaryPath, ["--branch", selectedBranch, "--depth", "1"]);
+          await simpleGit().clone(urls.cloneUrl, temporaryPath, ["--branch", selectedBranch, "--depth", "1"]);
           if (pat) {
             const localGit = simpleGit(temporaryPath);
             await localGit.remote(["set-url", "origin", urls.publicUrl]);
@@ -1788,6 +2081,10 @@ ${activeMode === "edit" ? "المطلوب تعديل الكود الموجود �
   app.post("/api/sandbox/projects/:id/github/push", async (req: Request, res: Response) => {
     const ctx = await requireProjectAccess(req, res);
     if (!ctx) return;
+    const { getFlags, FeatureFlag } = await import("./infrastructure");
+    if (getFlags().isEnabled(FeatureFlag.QIROX_BUILD_GITHUB_V2)) {
+      return res.status(409).json({ error: "الحفظ المباشر متوقف أثناء تفعيل مراجعة GitHub الآمنة؛ استخدم زر المراجعة الجديد." });
+    }
     let git: any = null;
     let safeRepoUrl = "";
     try {
@@ -1802,7 +2099,6 @@ ${activeMode === "edit" ? "المطلوب تعديل الكود الموجود �
       const { getProjectDir } = await import("./sandbox-fs");
       const dir = getProjectDir(String(ctx.project._id));
       git = simpleGit(dir);
-
       let pushUrl = targetRepo;
       if (pat) {
         const url = new URL(targetRepo);

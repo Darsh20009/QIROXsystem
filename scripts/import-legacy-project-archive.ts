@@ -3,6 +3,7 @@ import path from "node:path";
 import mongoose from "mongoose";
 import { LegacyProjectArchiveModel } from "../server/models/legacy-project-archive";
 import type { LegacyProjectArchiveRecord } from "../server/models/legacy-project-archive";
+import { parseSubscriptionSnapshot } from "../server/domains/legacy-project-archive/edit";
 
 type ImportFile = {
   sourceBatch: string;
@@ -45,6 +46,7 @@ async function main() {
         update: {
           $setOnInsert: {
             ...record,
+            ...parseSubscriptionSnapshot(record.subscriptionText),
             sourceKey: `${input.sourceBatch}:${record.sourceOrdinal}`,
             sourceBatch: input.sourceBatch,
           },

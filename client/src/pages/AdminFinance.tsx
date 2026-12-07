@@ -45,8 +45,7 @@ export default function AdminFinance() {
   const currentMonth = new Date().toISOString().slice(0, 7);
   const [period, setPeriod] = useState<Period>("monthly");
   const [activeTab, setActiveTab] = useState<"overview" | "projects" | "systems" | "ledger" | "profits" | "expenses" | "email" | "journal" | "legacyArchive">(() => {
-    const requested = new URLSearchParams(window.location.search).get("tab");
-    return requested === "legacyArchive" ? "legacyArchive" : "overview";
+    return "overview";
   });
   const [expandedSegment, setExpandedSegment] = useState<string | null>(null);
   const [ledgerMonth, setLedgerMonth] = useState(currentMonth);
@@ -338,7 +337,6 @@ export default function AdminFinance() {
     { key: "ledger",       label: L ? "السجل المالي" : "P&L Ledger",       icon: CreditCard },
     { key: "projects",     label: L ? "دفعات المشاريع" : "Payments",       icon: FileText },
     { key: "systems",      label: L ? "حسب النظام" : "By System",          icon: Layers },
-    ...(legacyArchive?.enabled ? [{ key: "legacyArchive", label: L ? "المشاريع المكتملة" : "Completed Projects", icon: CheckCircle2 }] : []),
     { key: "profits",      label: L ? "أرباح المشاريع" : "Profits",        icon: TrendingUp },
     { key: "expenses",     label: L ? "المصاريف" : "Expenses",             icon: ShoppingBag },
     { key: "email",        label: L ? "نظام البريد" : "Email System",      icon: Mail },
@@ -483,16 +481,11 @@ export default function AdminFinance() {
         <Button
           variant="outline"
           className="shrink-0 gap-2 border-slate-900/15 bg-white"
-          onClick={() => {
-            setActiveTab("legacyArchive");
-            const params = new URLSearchParams(window.location.search);
-            params.set("tab", "legacyArchive");
-            window.history.replaceState({}, "", `${window.location.pathname}?${params.toString()}`);
-          }}
+          onClick={() => { window.location.href = "/admin/orders?tab=historical"; }}
           data-testid="button-open-completed-projects"
         >
           <CheckCircle2 className="h-4 w-4" />
-          {L ? "عرض المشاريع المكتملة" : "View completed projects"}
+          {L ? "فتحها في مركز المشاريع" : "Open in project center"}
         </Button>
       </section>}
 
@@ -505,8 +498,7 @@ export default function AdminFinance() {
               onClick={() => {
                 setActiveTab(t.key as any);
                 const params = new URLSearchParams(window.location.search);
-                if (t.key === "legacyArchive") params.set("tab", "legacyArchive");
-                else params.delete("tab");
+                params.delete("tab");
                 const query = params.toString();
                 window.history.replaceState({}, "", `${window.location.pathname}${query ? `?${query}` : ""}`);
               }}

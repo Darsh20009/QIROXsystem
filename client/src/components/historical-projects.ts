@@ -5,9 +5,17 @@ export type HistoricalProjectRecord = {
   projectType: string;
   relatedLabel: string;
   subscriptionText: string;
+  subscriptionStatus: "active" | "expired" | "not_started" | "unknown";
+  subscriptionExpiryText: string;
   daysRemaining: number | null;
   durationDays: number | null;
   projectStage: string;
+  trackingStatus: "not_started" | "in_progress" | "blocked" | "completed";
+  repositoryUrl: string;
+  deploymentUrl: string;
+  technologyStack: string;
+  technicalNotes: string;
+  isDeleted: boolean;
   assignedLabel: string;
   contractAmount: number | null;
   sourceDateText: string;
@@ -15,6 +23,7 @@ export type HistoricalProjectRecord = {
   approvedAt: string | null;
   deliveryStatus: "completed" | "unknown";
   deliveryConfirmedAt: string | null;
+  lastEditedAt: string | null;
 };
 
 export type HistoricalProjectsResponse = {

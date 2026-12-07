@@ -9,10 +9,10 @@ The user said they no longer have the old database and authorized using supplied
 
 **How to apply:** Preserve existing new-database data. Import only values explicitly present in supplied sources, keep unresolved links/customer associations unpublished, and say clearly when actual site deployment is blocked by missing source code or URLs.
 
-The user chose a separate historical archive and confirmed the amounts beside projects are full contract values, not payments.
+The user confirmed the amounts beside projects are full contract values, not payments. They later replaced the archive-only presentation with an internal, editable list in the normal admin project center.
 
-The user subsequently explicitly approved all supplied project records and requested their visibility in the main projects page as well as finance. Keep their historical storage and accounting separation; an archive-only location is not sufficient for discoverability.
+The user confirmed that all 26 supplied projects have been delivered and are complete. This confirms delivery status only; it does not establish payment, customer ownership, or the missing year/currency.
 
 **Why:** Contract value does not establish collected revenue; mixing these records into paid invoices would misstate the finances.
 
-**How to apply:** Keep supplied historical contracts separate from revenue/profit until payment evidence is provided. Do not infer missing currency or date years.
+**How to apply:** Show all 26 as completed in the normal admin project center. Keep their recorded subscription details editable but separate from live billing; never create customer links, invoices, or live subscriptions without confirmed client, payment, and complete subscription dates. Keep contract values separate from collected revenue and do not infer missing currency/date years.

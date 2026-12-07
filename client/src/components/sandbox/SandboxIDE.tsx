@@ -14,7 +14,7 @@ import {
   Sparkles, Settings, Upload, Loader2, ExternalLink, RefreshCw,
   FolderTree, Search, GitBranch, KeyRound, Rocket, Command,
   MoreHorizontal, Check, Circle, ChevronDown, ScrollText, TerminalSquare,
-  MousePointer2
+  MousePointer2, ShieldCheck
 } from "lucide-react";
 import { SiGithub } from "react-icons/si";
 import { FileTree } from "./FileTree";
@@ -25,6 +25,7 @@ import { EnvVarsPanel } from "./EnvVarsPanel";
 import { GitHubPanel } from "./GitHubPanel";
 import { DeploymentPanel } from "./DeploymentPanel";
 import { useFeatureFlags } from "@/features/customer-journey/hooks/use-feature-flags";
+import { FEATURE_FLAGS_QUERY_KEY } from "@/features/customer-journey/constants";
 
 interface OpenTab {
   path: string;
@@ -202,7 +203,7 @@ export function SandboxIDE({ projectId, adminOrderId }: SandboxIDEProps) {
   const selectionCleanupRef = useRef<(() => void) | null>(null);
   const importedDeploymentEnvRef = useRef(false);
   const { data: user } = useUser();
-  const { flags: featureFlags } = useFeatureFlags();
+  const { flags: featureFlags, isLoading: featureFlagsLoading, isError: featureFlagsError } = useFeatureFlags();
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedElement, setSelectedElement] = useState<SelectedElement | null>(null);
 
@@ -323,7 +324,7 @@ export function SandboxIDE({ projectId, adminOrderId }: SandboxIDEProps) {
     refetchInterval: 2000,
     staleTime: 0,
   });
-  const { data: executionAvailability } = useQuery<{
+  const { data: executionAvailability, isError: executionAvailabilityError } = useQuery<{
     available: boolean; configured?: boolean; provider?: string; message: string;
     limitsEnforced?: boolean; trialProfile?: { timeoutMs: number; concurrentSandboxes: number; offline: boolean };
   }>({
@@ -509,10 +510,11 @@ export function SandboxIDE({ projectId, adminOrderId }: SandboxIDEProps) {
     await Promise.all(Object.values(saveQueuesRef.current));
   }, [saveFile, ar]);
   useEffect(() => {
-    if (new URLSearchParams(window.location.search).get("run") !== "1" || !project || autoRunRef.current) return;
+    if (new URLSearchParams(window.location.search).get("run") !== "1"
+      || !project || autoRunRef.current || executionAvailability?.available !== true) return;
     autoRunRef.current = true;
     startMutation.mutate();
-  }, [project, projectId]);
+  }, [project, projectId, executionAvailability?.available]);
 
   const handleFileSelect = useCallback(
     async (path: string) => {
@@ -714,6 +716,10 @@ export function SandboxIDE({ projectId, adminOrderId }: SandboxIDEProps) {
 
   const isRunning = runtimeStatus?.isRunning ?? project?.isRunning ?? project?.status === "running";
   const isProcessing = startMutation.isPending || stopMutation.isPending || restartMutation.isPending;
+  const canExecute = executionAvailability?.available === true;
+  const executionStatusMessage = executionAvailabilityError
+    ? (ar ? "تعذر التحقق من خدمة التشغيل؛ أوقفنا التشغيل والبناء حتى نتأكد من الأمان." : "Could not verify the execution service; run and build are paused until safety can be confirmed.")
+    : executionAvailability?.message;
   const showBuildButton = project && BUILDABLE_TEMPLATES.includes(project.template);
 
   if (projectLoading) {
@@ -771,11 +777,23 @@ export function SandboxIDE({ projectId, adminOrderId }: SandboxIDEProps) {
           <span className={`h-2 w-2 rounded-full ${isRunning ? "bg-foreground" : "bg-muted-foreground"}`} />
           {isRunning ? (ar ? "يعمل الآن" : "Running") : (ar ? "متوقف" : "Stopped")}
         </div>
+        {(executionAvailability?.available === false || executionAvailabilityError) && !isRunning && (
+          <span
+            role="status"
+            title={executionStatusMessage}
+            className="hidden max-w-48 truncate text-[10px] text-amber-700 dark:text-amber-300 md:inline"
+          >
+            {executionAvailabilityError
+              ? (ar ? "تعذر التحقق من بيئة التشغيل" : "Runtime could not be verified")
+              : (ar ? "التشغيل والبناء متوقفان بأمان" : "Run and build are safely paused")}
+          </span>
+        )}
         <Button
           size="sm"
           className="h-8 gap-1.5 bg-foreground px-3 text-xs font-semibold text-background hover:bg-foreground/80"
           onClick={() => (isRunning ? stopMutation.mutate() : startMutation.mutate())}
-          disabled={isProcessing}
+          disabled={isProcessing || (!isRunning && !canExecute)}
+          title={!isRunning && !canExecute ? executionStatusMessage : undefined}
           data-testid="button-primary-run"
         >
           {isProcessing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : isRunning ? <Square className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
@@ -788,7 +806,7 @@ export function SandboxIDE({ projectId, adminOrderId }: SandboxIDEProps) {
            onClick={() => {
              const next = !showPreview;
              setShowPreview(next);
-             if (next && !isRunning && !isProcessing) startMutation.mutate();
+              if (next && !isRunning && !isProcessing && canExecute) startMutation.mutate();
            }}
           data-testid="button-toggle-preview"
         >
@@ -857,7 +875,7 @@ export function SandboxIDE({ projectId, adminOrderId }: SandboxIDEProps) {
              className="mb-1 flex h-10 w-10 items-center justify-center rounded-md border-s-2 border-transparent text-muted-foreground transition hover:bg-accent hover:text-foreground md:w-full md:justify-start md:gap-2 md:px-2"
              onClick={() => {
                setShowPreview(true);
-               if (!isRunning && !isProcessing) startMutation.mutate();
+                if (!isRunning && !isProcessing && canExecute) startMutation.mutate();
              }}
              title={ar ? "المعاينة" : "Preview"}
              aria-label={ar ? "المعاينة" : "Preview"}
@@ -1050,10 +1068,18 @@ export function SandboxIDE({ projectId, adminOrderId }: SandboxIDEProps) {
                     <div className="flex flex-1 flex-col items-center justify-center gap-3 bg-muted text-muted-foreground">
                       <Eye className="h-8 w-8 opacity-30" />
                     <p className="text-sm">{ar ? "المشروع غير مشغّل" : "Project is not running"}</p>
+                    {(executionAvailability?.available === false || executionAvailabilityError) && (
+                      <p role="status" className="max-w-sm text-center text-xs leading-5 text-muted-foreground">
+                        {executionAvailabilityError
+                          ? (ar ? "تعذر التحقق من خدمة التشغيل؛ جرّب تحديث الصفحة. يمكنك متابعة تحرير الملفات." : "The execution service could not be verified; try refreshing. You can keep editing files.")
+                          : (ar ? "التشغيل متوقف حالياً حتى تتوفر بيئة معزولة معتمدة. يمكنك متابعة تحرير الملفات." : "Run is paused until an approved isolated runtime is available. You can keep editing files.")}
+                      </p>
+                    )}
                     <Button
                       size="sm"
                       onClick={() => startMutation.mutate()}
-                      disabled={isProcessing}
+                      disabled={isProcessing || !canExecute}
+                      title={!canExecute ? executionStatusMessage : undefined}
                       data-testid="button-start-preview"
                     >
                       <Play className="w-3.5 h-3.5 me-1" />
@@ -1110,6 +1136,12 @@ export function SandboxIDE({ projectId, adminOrderId }: SandboxIDEProps) {
                    </div>
                 </div>
                 {logsPanelTab === "shell" && (
+                    <>
+                  {!canExecute && (
+                    <p role="status" className="border-b border-amber-500/30 bg-amber-500/5 px-3 py-2 text-[10px] leading-4 text-muted-foreground">
+                      {executionStatusMessage || (ar ? "تنفيذ الأوامر متوقف حتى يتأكد النظام من بيئة التشغيل." : "Commands are paused until the runtime can be verified.")}
+                    </p>
+                  )}
                   <form
                     className="flex items-center gap-2 border-b border-border bg-background px-3 py-2"
                     onSubmit={(event) => {
@@ -1124,19 +1156,20 @@ export function SandboxIDE({ projectId, adminOrderId }: SandboxIDEProps) {
                       placeholder={ar ? "أمر آمن مثل npm install أو git status" : "Safe command, e.g. npm install or git status"}
                          className="h-8 flex-1 border-border bg-card font-mono text-xs text-foreground placeholder:text-muted-foreground"
                       dir="ltr"
-                      disabled={shellMutation.isPending}
+                       disabled={shellMutation.isPending || !canExecute}
                       data-testid="input-sandbox-shell-command"
                     />
                     <Button
                       type="submit"
                       size="sm"
                          className="h-8 bg-foreground px-3 text-xs text-background hover:bg-foreground/80"
-                      disabled={!shellCommand.trim() || shellMutation.isPending}
+                      disabled={!shellCommand.trim() || shellMutation.isPending || !canExecute}
                       data-testid="button-run-sandbox-shell-command"
                     >
                       {shellMutation.isPending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
                     </Button>
                   </form>
+                    </>
                 )}
                   <div className="flex-1 overflow-y-auto bg-background p-3 font-mono text-xs text-foreground">
                   {logs.length === 0 ? (
@@ -1199,16 +1232,26 @@ export function SandboxIDE({ projectId, adminOrderId }: SandboxIDEProps) {
                     </p>
                   )}
                   <div className="min-h-0 flex-1 overflow-hidden">
-                  {featureFlags.FEATURE_QIROX_BUILD_REVIEW_V2 ? (
+                  {featureFlagsLoading ? (
+                    <div className="flex h-full items-center justify-center gap-2 text-xs text-muted-foreground" role="status">
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      {ar ? "جارٍ التحقق من إعدادات مراجعة الذكاء الاصطناعي…" : "Checking AI review settings…"}
+                    </div>
+                  ) : featureFlagsError ? (
+                    <div className="flex h-full flex-col items-center justify-center gap-2 p-4 text-center" role="alert">
+                      <p className="text-xs text-muted-foreground">{ar ? "تعذر التحقق من إعدادات الأمان؛ لم نعرض أدوات تعديل الذكاء الاصطناعي." : "Safety settings could not be checked; AI edit tools are hidden."}</p>
+                      <Button size="sm" variant="outline" onClick={() => void queryClient.invalidateQueries({ queryKey: FEATURE_FLAGS_QUERY_KEY })}>
+                        {ar ? "إعادة المحاولة" : "Try again"}
+                      </Button>
+                    </div>
+                  ) : featureFlags.FEATURE_QIROX_BUILD_REVIEW_V2 ? (
                     <BuildReviewPanel projectId={projectId} beforeAction={flushPendingSaves} onFilesChanged={refreshFilesAfterBuildReview} />
                   ) : (
-                    <AIPanel
-                      projectId={projectId}
-                      activeFile={activeTab}
-                      selectedElement={selectedElement}
-                      onApplyToEditor={handleApplyToEditor}
-                      onCreateFile={handleCreateFileFromAI}
-                    />
+                    <div className="flex h-full flex-col items-center justify-center gap-2 p-5 text-center" role="status">
+                      <ShieldCheck className="h-5 w-5 text-muted-foreground" />
+                      <p className="text-xs font-medium">{ar ? "مراجعة تعديلات الذكاء الاصطناعي متوقفة" : "AI change review is paused"}</p>
+                      <p className="max-w-xs text-[11px] leading-5 text-muted-foreground">{ar ? "لن تُعرض أداة تعديل مباشرة؛ لا تُكتب أي تغييرات تلقائياً." : "Direct AI editing is hidden, and no changes are written automatically."}</p>
+                    </div>
                   )}
                   </div>
                 </TabsContent>
@@ -1270,9 +1313,11 @@ export function SandboxIDE({ projectId, adminOrderId }: SandboxIDEProps) {
             </div>
             <div className="space-y-1 p-2">
               {[
-                { label: ar ? "تشغيل المشروع" : "Run project", icon: Play, action: () => { startMutation.mutate(); setCommandPaletteOpen(false); } },
-                { label: ar ? "إعادة تشغيل المشروع" : "Restart project", icon: RotateCcw, action: () => { restartMutation.mutate(); setCommandPaletteOpen(false); } },
-                { label: ar ? "بناء المشروع" : "Build project", icon: Hammer, action: () => { buildMutation.mutate(); setCommandPaletteOpen(false); } },
+                ...(canExecute ? [
+                  { label: ar ? "تشغيل المشروع" : "Run project", icon: Play, action: () => { startMutation.mutate(); setCommandPaletteOpen(false); } },
+                  { label: ar ? "إعادة تشغيل المشروع" : "Restart project", icon: RotateCcw, action: () => { restartMutation.mutate(); setCommandPaletteOpen(false); } },
+                  ...(showBuildButton ? [{ label: ar ? "بناء المشروع" : "Build project", icon: Hammer, action: () => { buildMutation.mutate(); setCommandPaletteOpen(false); } }] : []),
+                ] : []),
                 { label: ar ? "تحميل ملفات المشروع" : "Download project", icon: Download, action: () => { handleDownload(); setCommandPaletteOpen(false); } },
                 { label: ar ? "فتح المعاينة" : "Open preview", icon: Eye, action: () => { setShowPreview(true); setCommandPaletteOpen(false); } },
                 { label: ar ? "فتح الأسرار" : "Open project secrets", icon: KeyRound, action: () => { setRightPanelOpen(true); setRightPanelTab("env"); setCommandPaletteOpen(false); } },
